@@ -1,0 +1,129 @@
+"""Render the complete immutable dashboard history. Run from repository root."""
+import hashlib
+import json
+import platform
+from io import BytesIO
+from pathlib import Path
+from shutil import which
+
+from PIL import Image, ImageChops, ImageStat
+from playwright.sync_api import sync_playwright
+
+OUT = Path("visual-results")
+SIZE = (1536, 864)
+FULL = (0, 0, *SIZE)
+REFS = {"Student": "21320(7).webp", "Teacher": "21325(7).webp"}
+# Fixed, non-overlapping bands. No interpolation or rescaling of the reference.
+BANDS = {
+    "Student": {"header": (0, 0, 1536, 70), "nav": (0, 70, 246, 864),
+                "hero": (246, 70, 1158, 269), "shortcuts": (246, 269, 1158, 405),
+                "cards": (246, 405, 1158, 864), "rail": (1158, 70, 1536, 864)},
+    "Teacher": {"header": (0, 0, 1536, 70), "nav": (0, 70, 253, 864),
+                "hero": (253, 70, 1536, 227), "shortcuts": (253, 227, 1536, 355),
+                "cards": (253, 355, 1536, 864)}
+}
+TITLES = {"Student": (270, 105, 785, 190), "Teacher": (275, 95, 905, 174)}
+
+
+def digest(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def history(role):
+    if role == "Teacher":
+        return [Path(f"html/DorShav_Teacher_Go_v{i:02}.html") for i in range(1, 6)]
+    return [Path("html/DorShav_Student_Prototype.html"),
+            Path("html/DorShav - Edition 11 - Student Prototype v0.2.html"),
+            *[Path(f"html/DorShav_Student_v{i:02}.html") for i in range(3, 26)]]
+
+
+def error(a, b):
+    if a.size != b.size or a.mode != "RGB" or b.mode != "RGB":
+        raise ValueError("Expected two equal-size RGB frames")
+    return sum(ImageStat.Stat(ImageChops.difference(a, b)).mean) / 3
+
+
+def metrics(ref, frame, role):
+    if ref.size != SIZE or frame.size != SIZE:
+        raise ValueError("Incorrect frame dimensions")
+    regions = dict(BANDS[role], title=TITLES[role], full=FULL)
+    return {name: round(error(ref.crop(box), frame.crop(box)), 6)
+            for name, box in regions.items()}
+
+
+def capture(page, box=FULL):
+    x, y, right, bottom = box
+    data = page.screenshot(animations="disabled", caret="hide", scale="css",
+                           clip=dict(x=x, y=y, width=right-x, height=bottom-y))
+    return Image.open(BytesIO(data)).convert("RGB")
+
+
+def ready(page):
+    return page.evaluate("""async () => {
+        await document.fonts.ready;
+        const bad = [];
+        await Promise.all(Array.from(document.images, async (img,i) => {
+            try {await img.decode()} catch {bad.push(i)}
+        }));
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        return {bad_images:bad, images:document.images.length,
+                fonts:[...document.fonts].map(f=>[f.family,f.weight,f.status]),
+                width:document.documentElement.scrollWidth,
+                height:document.documentElement.scrollHeight,
+                title:document.title};
+    }""")
+
+
+def new_page(browser, source):
+    page = browser.new_page(viewport=dict(width=1536, height=864), device_scale_factor=1,
+                            reduced_motion="reduce", locale="en-US", timezone_id="UTC",
+                            service_workers="block")
+    page.set_default_timeout(6000)
+    page.route("**/*", lambda route: route.abort())
+    errors = []
+    page.on("pageerror", lambda exc: errors.append(str(exc)[:180]))
+    page.set_content(source.read_text(encoding="utf-8"), wait_until="load")
+    return page, errors
+
+
+def save(name, data):
+    (OUT / name).write_text(json.dumps(data, indent=2) + "\n")
+
+
+def main():
+    OUT.mkdir(exist_ok=True)
+    results, failures = [], []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=which("google-chrome") or which("chromium"))
+        save("environment.json", dict(browser=browser.version, os=platform.platform(),
+                                      viewport=SIZE, dpr=1, locale="en-US", timezone="UTC"))
+        for role, name in REFS.items():
+            path = Path("fixtures/source-of-truth") / name
+            ref = Image.open(path).convert("RGB")
+            sources = history(role)
+            for version, source in enumerate(sources, 1):
+                page, errors = new_page(browser, source)
+                key = f"{role}-{version:02}"
+                audit = ready(page)
+                frame = capture(page)
+                frame.save(OUT / (key + ".png"))
+                scores = metrics(ref, frame, role)
+                record = dict(id=key, file=str(source), sha256=digest(source),
+                              reference=digest(path), rgb_mae=scores, errors=errors, **audit)
+                results.append(record)
+                print(key, scores["full"], "title", scores["title"], "bad images",
+                      audit["bad_images"], "errors", errors, flush=True)
+                save("history.json", results)
+                if source == sources[-1]:
+                    if errors or audit["bad_images"]:
+                        failures.append(key + " page or image error")
+                    from trial import experiment
+                    experiment(page, role, ref, frame, OUT, capture, metrics, error, TITLES[role])
+                page.close()
+        browser.close()
+    if failures:
+        raise SystemExit(str(failures))
+
+
+if __name__ == "__main__":
+    main()
