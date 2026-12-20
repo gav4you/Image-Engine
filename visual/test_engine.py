@@ -123,5 +123,37 @@ class Feedback(unittest.TestCase):
                 self.assertIn("top: -3px", css)
 
 
+    def test_spill_does_not_veto_an_unrelated_card(self):
+        # Both cards improve with a smaller heading. Only the second leaks
+        # outside its container. Its rule must never reach the output.
+        a, b = panel(), panel()
+        a["parts"] = b["parts"] = {}
+        b.update(name="Second", box=[88, 8, 152, 72], selector="section:nth-child(2)")
+        models = {"Lesson": a, "Second": b}
+        base = Image.new("RGB", (160, 80), "white")
+        ref = base.copy()
+        for m in models.values():
+            ref.paste((240, 240, 240), m["box"])
+
+        def render(css):
+            f = base.copy()
+            for name, m in models.items():
+                if m["selector"] in css and "font-size: 18px" in css:
+                    f.paste((240, 240, 240), m["box"])
+                    if name == "Second":
+                        f.putpixel((0, 0), (255, 254, 255))
+            return f, models
+
+        donors = {name: [dict(version="Demo-01", changes={"heading.size": 18})]
+                  for name in models}
+        trace = {}
+        css, output = search(render, models, ref, base, donors, trace, max_passes=1)
+        self.assertIn(a["selector"], css)
+        self.assertNotIn(b["selector"], css)
+        self.assertTrue(within(base, output, [a["box"]]))
+        self.assertTrue(any(t["depth"] and t["result"] == "selected"
+                            for t in trace["attempts"]))
+
+
 if __name__ == "__main__":
     unittest.main()

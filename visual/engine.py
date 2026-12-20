@@ -131,24 +131,43 @@ def search(render_css, models, ref, initial, priors, trace, max_passes=MAX_PASSE
 
     def choose(proposals, stage):
         updates = {}
-        for index in range(max(map(len, proposals.values()), default=0)):
-            candidates = {n: choices[index] for n, choices in proposals.items()
-                          if index < len(choices)}
+        def probe(candidates, depth=0):
             trial = {n: dict(s, **candidates[n][1]) if n in candidates else s
                      for n, s in state.items()}
             frame, risks = render(trial)
             scores = score(frame, targets, models)
-            inside = within(initial, frame, [m["box"] for m in models.values()])
+            delta = ImageChops.difference(initial, frame)
+            for model in models.values():
+                delta.paste((0, 0, 0), model["box"])
+            spill = delta.getbbox()
+            retry = []
             for name, (label, patch) in candidates.items():
                 value = scores[name]
-                reason = ("spill" if not inside else
-                          "geometry" if not intact(models[name], risks.get(name)) else
-                          "below threshold" if value > best[name]-MIN_GAIN else "outscored")
+                safe = intact(models[name], risks.get(name))
+                better = value <= best[name]-MIN_GAIN
+                reason = ("geometry" if not safe else "below threshold" if not better
+                          else "spill" if spill else "outscored")
                 attempt = dict(card=name, stage=stage, proposal=label, patch=patch,
-                               before=round(best[name], 6), after=round(value, 6), result=reason)
+                               before=round(best[name], 6), after=round(value, 6), result=reason,
+                               batch_size=len(candidates), depth=depth)
+                if spill:
+                    attempt["outside_bounds"] = spill
                 trace["attempts"].append(attempt)
-                if reason == "outscored" and (name not in updates or value < updates[name][0]):
+                if name in updates and value >= updates[name][0]:
+                    continue
+                if reason == "outscored":
                     updates[name] = value, trial[name], attempt
+                elif reason == "spill" and len(candidates) > 1:
+                    retry.append(name)
+            # An out-of-bounds change disqualifies this render, not every card
+            # in the batch. Re-test promising subsets, strictly decreasing size.
+            if retry:
+                stride = (len(retry)+1)//2 if len(retry) == len(candidates) else len(retry)
+                for start in range(0, len(retry), stride):
+                    probe({name: candidates[name] for name in retry[start:start+stride]}, depth+1)
+
+        for index in range(max(map(len, proposals.values()), default=0)):
+            probe({n: choices[index] for n, choices in proposals.items() if index < len(choices)})
         for name, (value, winner, attempt) in updates.items():
             best[name], state[name], attempt["result"] = value, winner, "selected"
         return len(updates)
