@@ -2,6 +2,22 @@
 from playwright.sync_api import Error
 
 
+def close_dialog(page, *, keyboard):
+    # Dialog visibility changes synchronously. The app also restores focus in
+    # a subsequent close event, which must finish before the next interaction.
+    drawer = page.locator("#drawer")
+    drawer.evaluate("""dialog => {
+        window.__closeObserved = false;
+        dialog.addEventListener('close', () => { window.__closeObserved = true; }, {once:true});
+    }""")
+    if keyboard:
+        page.keyboard.press("Escape")
+    else:
+        drawer.locator(".close").click()
+    page.wait_for_function("window.__closeObserved === true")
+    drawer.wait_for(state="hidden")
+
+
 def inspect_controls(page, role, out):
     prefix = ".quick" if role.startswith("Student") else ".teacher-quick"
     checks = {}
@@ -15,14 +31,14 @@ def inspect_controls(page, role, out):
             target.click()
             page.locator("#drawer").wait_for(state="visible")
             checks[f"action_{i+1}"] = page.locator("#heading").inner_text() == name
-            page.locator("#drawer .close").click()
-            page.locator("#drawer").wait_for(state="hidden")
+            close_dialog(page, keyboard=False)
             checks[f"focus_{i+1}"] = target.evaluate("el=>document.activeElement===el")
         page.locator("#search").fill("Foundations")
         page.locator("#search").press("Enter")
-        checks["search"] = "Foundations of Service" in page.locator("#drawer").inner_text()
-        page.keyboard.press("Escape")
-        page.locator("#drawer").wait_for(state="hidden")
+        page.locator("#drawer").wait_for(state="visible")
+        checks["search"] = (page.locator("#heading").inner_text() == "Search results"
+                            and page.locator("#content").inner_text() == "Foundations of Service")
+        close_dialog(page, keyboard=True)
         page.locator("#search").fill("")
         page.set_viewport_size(dict(width=390, height=844))
         page.locator("#view-switch").click()
@@ -81,8 +97,7 @@ def inspect_cards(page, models):
                 drawer = page.locator("#drawer")
                 drawer.wait_for(state="visible")
                 matches = page.locator("#heading").inner_text() == expected
-                page.keyboard.press("Escape")
-                drawer.wait_for(state="hidden")
+                close_dialog(page, keyboard=True)
                 checks[key] = matches and node.evaluate("el => document.activeElement === el")
             else:
                 raise ValueError(f"No action check for {key}")
