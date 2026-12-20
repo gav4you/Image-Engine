@@ -32,6 +32,12 @@ def inspect_controls(page, role, out):
             page.evaluate("document.fonts.ready")
             checks[f"fits_{width}"] = page.evaluate(
                 "document.documentElement.scrollWidth <= innerWidth")
+            checks[f"switch_clear_{width}"] = page.evaluate("""() => {
+                const sw = document.querySelector('#view-switch').getBoundingClientRect();
+                const panels = [...document.querySelectorAll('main .panel')];
+                return panels.length > 0 && panels.every(el =>
+                    el.getBoundingClientRect().bottom <= sw.top);
+            }""")
             print(role, "mobile width", width, "scroll width",
                   page.evaluate("document.documentElement.scrollWidth"))
             page.screenshot(path=str(out/f"{role}-mobile-{width}.png"), full_page=True)

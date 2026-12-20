@@ -17,3 +17,11 @@ body:not(.mobile) .quick strong img {
   width: 49px;
   height: 40px;
 }
+
+/* Put the return switch below the cards instead of covering their controls. */
+body.mobile .view-switch {
+  position: static;
+  display: block;
+  margin: 0 auto 16px;
+  min-height: 44px;
+}

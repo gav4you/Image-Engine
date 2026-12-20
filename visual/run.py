@@ -121,9 +121,7 @@ def main():
                         failures.append(key + " page or image error")
                     from trial import experiment
                     from controls import inspect_controls
-                    boxes = dict(title=TITLES[role])
-                    if role == "Student":
-                        boxes["shortcuts"] = BANDS[role]["shortcuts"]
+                    boxes = dict(title=TITLES[role], shortcuts=BANDS[role]["shortcuts"])
                     candidate, passed = experiment(browser, source, role, ref, frame, OUT,
                                                    new_page, ready, capture, metrics, boxes)
                     if not passed:
@@ -142,6 +140,8 @@ def main():
                         (OUT / (role + "-preview.html")).write_text(candidate, encoding="utf-8")
                 page.close()
         browser.close()
+    from summary import summarize
+    summarize(OUT, results)
     if failures:
         raise SystemExit(str(failures))
 
