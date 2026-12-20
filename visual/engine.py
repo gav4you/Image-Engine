@@ -1,10 +1,12 @@
 """Learn from previous renders and refine scoped CSS with measured browser feedback."""
 from pathlib import Path
+from copy import deepcopy
 
 from PIL import Image, ImageChops
 
 from components import intact, offset
 from run import error
+from intelligence import FIELDS, Memory, RenderCache, diagnose, schedule
 
 # Only editable geometry and typography. No replacement artwork or hidden content.
 SELECTORS = {"heading": " > h2", "content": " > :not(h2)", "label": " b",
@@ -118,23 +120,34 @@ def score(frame, targets, models):
     return {n: error(targets[n], frame.crop(m["box"])) for n, m in models.items()}
 
 
-def search(render_css, models, ref, initial, priors, trace, max_passes=MAX_PASSES):
+def search(render_css, models, ref, initial, priors, trace, max_passes=MAX_PASSES, *, strategy="legacy", memory=None):
     """Probe independent cards in batches, then replay only winning rules."""
     targets = {n: ref.crop(m["box"]) for n, m in models.items()}
     best = score(initial, targets, models)
     state = {n: {} for n in models}
     trace["attempts"] = []
     trace["passes"] = []
+    if strategy not in ("legacy", "guided"):
+        raise ValueError("Unknown search strategy")
+    memory = memory if memory is not None else Memory()
+    trace["strategy"] = strategy
+    trace["memory_before"] = deepcopy(memory.records)
+    cache = RenderCache(render_css, 16 if strategy == "guided" else 0)
+    diagnosis = diagnose(initial, ref, models) if strategy == "guided" else {}
+    trace["diagnosis"] = diagnosis
+    plans = {n: schedule(diagnosis[n], memory) if strategy == "guided" else FIELDS
+             for n in models}
+    trace["strategy_order"] = plans
 
     def render(states):
-        return render_css(styles(models, states))
+        return cache(styles(models, states))
 
     def choose(proposals, stage):
         updates = {}
         def probe(candidates, depth=0):
             trial = {n: dict(s, **candidates[n][1]) if n in candidates else s
                      for n, s in state.items()}
-            frame, risks = render(trial)
+            (frame, risks), cached = render(trial)
             scores = score(frame, targets, models)
             delta = ImageChops.difference(initial, frame)
             for model in models.values():
@@ -149,7 +162,7 @@ def search(render_css, models, ref, initial, priors, trace, max_passes=MAX_PASSE
                           else "spill" if spill else "outscored")
                 attempt = dict(card=name, stage=stage, proposal=label, patch=patch,
                                before=round(best[name], 6), after=round(value, 6), result=reason,
-                               batch_size=len(candidates), depth=depth)
+                               batch_size=len(candidates), depth=depth, cached=cached)
                 if spill:
                     attempt["outside_bounds"] = spill
                 trace["attempts"].append(attempt)
@@ -178,7 +191,8 @@ def search(render_css, models, ref, initial, priors, trace, max_passes=MAX_PASSE
         for name, model in models.items():
             if group not in model["parts"]:
                 continue
-            dx, dy = offset(initial, ref, model["parts"][group])
+            dx, dy = (diagnosis[name][group]["shift"] if strategy == "guided"
+                      and group in diagnosis[name] else offset(initial, ref, model["parts"][group]))
             proposals[name] = [("image alignment", {group+".x": dx, group+".y": dy})] if dx or dy else []
         choose(proposals, "registration")
 
@@ -187,20 +201,22 @@ def search(render_css, models, ref, initial, priors, trace, max_passes=MAX_PASSE
         # Coarse offsets first. Repeat unit steps until a complete pass stalls.
         scale = (4, 2, 1)[min(i, 2)]
         wins = 0
-        for group, field, step in (
-            ("content", "y", scale), ("content", "x", scale),
-            ("heading", "y", scale), ("heading", "x", scale),
-            ("heading", "size", 1), ("heading", "spacing", 0.25),
-            ("label", "size", 1), ("detail", "size", 1),
-        ):
-            wins += choose({n: list(options(m, state[n], group, field, step))
-                            for n, m in models.items()}, i+1)
+        for index in range(len(FIELDS)):
+            proposals = {}
+            for n, m in models.items():
+                group, field = plans[n][index]
+                step = scale if field in ("x", "y") else .25 if field == "spacing" else 1
+                proposals[n] = list(options(m, state[n], group, field, step))
+            wins += choose(proposals, i+1)
         trace["passes"].append(dict(number=i+1, scale=scale, selections=wins))
         print("optimizer pass", i+1, "selections", wins, flush=True)
         if scale == 1 and wins == 0:
             trace["stop"] = "no improving step"
             break
-    frame, current = render(state)
+    # Deliberately bypass cache for independent replay.
+    frame, current = render_css(styles(models, state))
+    trace["render_counts"] = dict(actual=cache.misses+1, reused=cache.hits,
+                                  total=cache.misses+cache.hits+1)
     trace["predicted"] = best
     trace["rules"] = state
     trace["replayed"] = score(frame, targets, models)

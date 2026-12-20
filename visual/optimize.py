@@ -9,6 +9,7 @@ from shutil import which
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
+from intelligence import Memory
 from components import SCAN, components, intact
 from controls import inspect_cards, inspect_controls
 from engine import history_priors, score, search, within, MIN_GAIN, MAX_PASSES
@@ -45,7 +46,7 @@ def validate(a, b, originals, candidates, boxes, before, after):
     }
 
 
-def optimize(browser, role, rows, limit, trace):
+def optimize(browser, role, rows, limit, trace, strategy="legacy", memory=None):
     path = OUT / f"{role}-preview.html"
     html = path.read_text(encoding="utf-8")
     trace.update(input_sha256=digest(path), role=role, browser=browser.version)
@@ -67,7 +68,8 @@ def optimize(browser, role, rows, limit, trace):
         with fresh(browser, inject(html, rules)) as trial:
             return capture(trial), {m["name"]: m for m in trial.evaluate(SCAN)}
 
-    css, frame = search(render_css, models, ref, initial, trace["priors"], trace, limit)
+    css, frame = search(render_css, models, ref, initial, trace["priors"], trace, limit,
+                        strategy=strategy, memory=memory)
     revised = inject(html, css)
     candidates = []
     for _ in range(2):
@@ -132,6 +134,10 @@ def summary(reports):
             lines += ["", f"{r['role']} selected {selected} of {len(r['attempts'])} tested card "
                       f"changes over {len(r['passes'])} passes. All {len(r['controls'])} general "
                       f"checks and {len(r['card_controls'])} card actions passed."]
+            counts = r.get("render_counts")
+            if counts:
+                lines += [f"Strategy: {r['strategy']}; {counts['actual']} actual search renders, "
+                          f"{counts['reused']} cached evaluations (excluding final safety checks)."]
     body = "\n".join(lines) + "\n"
     (OUT / "automatic.md").write_text(body, encoding="utf-8")
     if os.getenv("GITHUB_STEP_SUMMARY"):
@@ -143,7 +149,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--role", choices=list(REFS))
     parser.add_argument("--passes", type=int, choices=range(1, 13), default=MAX_PASSES)
+    parser.add_argument("--strategy", choices=("legacy", "guided"), default="legacy")
+    parser.add_argument("--memory", type=Path, help="Optional persistent strategy memory JSON")
     args = parser.parse_args()
+    if args.memory and args.strategy != "guided":
+        parser.error("--memory requires --strategy guided")
+    memory = Memory.load(args.memory) if args.memory else Memory()
     rows = json.loads((OUT / "history.json").read_text())
     reports = []
     with sync_playwright() as pw:
@@ -156,9 +167,15 @@ def main():
             for ext in ("css", "html", "png"):
                 (OUT / f"{role}-auto.{ext}").unlink(missing_ok=True)
             try:
-                optimize(browser, role, rows, args.passes, trace)
+                optimize(browser, role, rows, args.passes, trace, args.strategy, memory)
+                if args.strategy == "guided":
+                    memory.observe(trace["attempts"])
+                    trace["memory_after"] = memory.records.copy()
+                    if args.memory:
+                        memory.save(args.memory)
             except Exception as exc:
                 import traceback
+                trace["published"] = False
                 trace["failure"] = str(exc)[:500]
                 traceback.print_exc()
             finally:
