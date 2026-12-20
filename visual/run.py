@@ -9,6 +9,8 @@ from shutil import which
 from PIL import Image, ImageChops, ImageStat
 from playwright.sync_api import sync_playwright
 
+from history_check import order_trial
+
 OUT = Path("visual-results")
 SIZE = (1536, 864)
 FULL = (0, 0, *SIZE)
@@ -115,10 +117,18 @@ def main():
                 results.append(record)
                 print(key, scores["full"], "title", scores["title"], "bad images",
                       audit["bad_images"], "errors", errors, flush=True)
+                if role == "Student" and 6 <= version <= 13:
+                    trial = order_trial(browser, source, page, frame, ready, new_page, capture)
+                    print(key, "view switch", trial, flush=True)
+                    record["order_trial"] = trial
+                    if len(errors) != 1 or "onclick" not in errors[0] or not trial["verified"]:
+                        failures.append(key + " unexpected switch behavior")
+                elif errors:
+                    failures.append(key + " script error")
+                if audit["bad_images"] or any(font[-1] == "error" for font in audit["fonts"]):
+                    failures.append(key + " asset error")
                 save("history.json", results)
                 if source == sources[-1]:
-                    if errors or audit["bad_images"]:
-                        failures.append(key + " page or image error")
                     from trial import experiment
                     from controls import inspect_controls
                     boxes = dict(title=TITLES[role], shortcuts=BANDS[role]["shortcuts"])

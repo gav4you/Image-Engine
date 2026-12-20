@@ -27,7 +27,10 @@ def summarize(out, results):
         score = row["rgb_mae"]
         rows.append(f"| {row['id']} | {score['full']:.3f} | {score['title']:.3f} | "
                     f"{score['shortcuts']:.3f} | {len(row['errors'])} | {len(row['bad_images'])} |")
-    rows += ["", "Historical defects are recorded. Current candidates must pass every check.",
+    trials = [r["order_trial"] for r in results if "order_trial" in r]
+    fixes = sum(t["verified"] for t in trials)
+    rows += ["", f"Moving the view switch ahead of the script restored mobile mode in {fixes}/{len(trials)} temporary copies.",
+             "", "Historical defects are recorded. Current candidates must pass every check.",
              "See the visual-results artifact for raw frames, control results and passing previews."]
     body = "\n".join(rows) + "\n"
     (out / "results.md").write_text(body, encoding="utf-8")
