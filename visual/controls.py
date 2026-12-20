@@ -2,6 +2,15 @@
 from playwright.sync_api import Error
 
 
+def fix_search(html):
+    """Keep Enter from activating the close button that receives dialog focus."""
+    old = "if(e.key==='Enter'){show('Search results');"
+    new = "if(e.key==='Enter'){e.preventDefault();show('Search results');"
+    if html.count(old) != 1:
+        raise ValueError("Expected one archived search handler")
+    return html.replace(old, new, 1)
+
+
 def close_dialog(page, *, keyboard):
     # Dialog visibility changes synchronously. The app also restores focus in
     # a subsequent close event, which must finish before the next interaction.
@@ -35,10 +44,14 @@ def inspect_controls(page, role, out):
             checks[f"focus_{i+1}"] = target.evaluate("el=>document.activeElement===el")
         page.locator("#search").fill("Foundations")
         page.locator("#search").press("Enter")
-        page.locator("#drawer").wait_for(state="visible")
-        checks["search"] = (page.locator("#heading").inner_text() == "Search results"
-                            and page.locator("#content").inner_text() == "Foundations of Service")
-        close_dialog(page, keyboard=True)
+        page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        visible = page.locator("#drawer").is_visible()
+        matched = (page.locator("#heading").inner_text() == "Search results"
+                   and page.locator("#content").inner_text() == "Foundations of Service")
+        checks["search"] = visible and matched
+        print(role, "search visible", visible, "exact content", matched, flush=True)
+        if visible:
+            close_dialog(page, keyboard=True)
         page.locator("#search").fill("")
         page.set_viewport_size(dict(width=390, height=844))
         page.locator("#view-switch").click()

@@ -1,6 +1,7 @@
 """Validate fixed CSS in independent page loads with an unmodified rollback."""
 import json
 from PIL import ImageChops
+from controls import fix_search
 
 
 def evaluate(frames, scores, boxes, paint_boxes=None):
@@ -25,7 +26,7 @@ def experiment(browser, source, role, ref, initial, out, new_page, ready, captur
     html = source.read_text(encoding="utf-8")
     if html.count("</head>") != 1:
         raise ValueError("Expected a single closing head tag")
-    candidate = html.replace("</head>", "<style>\n" + css + "</style>\n</head>")
+    candidate = fix_search(html).replace("</head>", "<style>\n" + css + "</style>\n</head>")
     labels = ("A1", "A2", "B1", "B2", "A3", "A4")
     frames = [initial]
     issues = []

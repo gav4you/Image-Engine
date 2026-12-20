@@ -9,6 +9,8 @@ from PIL import Image
 from components import components, intact, offset
 from engine import compatible, history_priors, search, styles, within
 from optimize import inject, validate
+from controls import fix_search
+from run import history
 
 
 def panel():
@@ -56,6 +58,16 @@ class Geometry(unittest.TestCase):
         self.assertFalse(checks["originals_identical"])
         self.assertFalse(checks["candidate_repeatable"])
         self.assertFalse(checks["cards_improved"])
+
+    def test_search_fix_limited_to_preview_enter_handler(self):
+        for role in ("Student", "Teacher"):
+            html = history(role)[-1].read_text(encoding="utf-8")
+            fixed = fix_search(html)
+            self.assertEqual(len(fixed) - len(html), len("e.preventDefault();"))
+            self.assertEqual(fixed.replace("e.preventDefault();show('Search results');",
+                                           "show('Search results');"), html)
+            with self.assertRaises(ValueError):
+                fix_search(fixed)
 
     def test_preview_only_css(self):
         html = "<head></head><body>unchanged</body>"

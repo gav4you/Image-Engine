@@ -21,6 +21,10 @@ To repeat just one role or adjust the search budget, use `python visual/optimize
 5. **Reject regressions.** The objective is mean absolute RGB error in the whole card. Each accepted step must reduce it by at least 0.02 on the 0–255 scale. A candidate cannot move its container, increase measured clipping or sibling overlap, or lose reachable controls. Non-overlapping cards can be tested together. If a group of edits changes protected pixels, the engine rejects that render and retries promising proposals in smaller batches. A retry counts as a new measurement in the trace. The winners must reproduce their individually measured scores when combined.
 6. **Replay independently.** Load the combined HTML twice in fresh contexts. Both frames must reproduce the optimized image exactly. Reload the starting preview and compare it with the earlier baseline. Reject any pixel change outside the card rectangles, any individual card regression or a failure to improve the whole page. Require matching mobile screenshots at 320, 360 and 390 CSS pixels, plus the browser interaction checks. Click every action within the cards, verify the corresponding dialog title and focus return, and toggle each checkbox twice.
 
+## Search behavior in previews
+
+The original Enter handler opens the results dialog on keydown. Chrome can then activate the newly focused close button on the same keystroke. The old content-only test could read the text inside a hidden dialog. Generated previews cancel that default action in the existing search handler. Tests require a visible dialog with the correct title and exact course result after two animation frames. They also wait for each dialog close event before starting the next interaction. This behavior fix is applied before the CSS search. The archived HTML remains unchanged.
+
 ## Evidence in visual-results
 
 | File suffix | Contents |
