@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 from intelligence import Memory
 from components import SCAN, components, intact
 from controls import inspect_cards, inspect_controls
-from engine import history_priors, score, search, within, MIN_GAIN, MAX_PASSES
+from engine import styles, history_priors, score, search, within, MIN_GAIN, MAX_PASSES
 from run import OUT, BANDS, REFS, capture, digest, metrics, new_page, ready
 
 
@@ -46,7 +46,7 @@ def validate(a, b, originals, candidates, boxes, before, after):
     }
 
 
-def optimize(browser, role, rows, limit, trace, strategy="legacy", memory=None):
+def optimize(browser, role, rows, limit, trace, strategy="legacy", memory=None, fallback=False):
     path = OUT / f"{role}-preview.html"
     html = path.read_text(encoding="utf-8")
     trace.update(input_sha256=digest(path), role=role, browser=browser.version)
@@ -68,8 +68,19 @@ def optimize(browser, role, rows, limit, trace, strategy="legacy", memory=None):
         with fresh(browser, inject(html, rules)) as trial:
             return capture(trial), {m["name"]: m for m in trial.evaluate(SCAN)}
 
+    baseline = None
+    if fallback:
+        folder = OUT / "legacy"
+        baseline = json.loads((folder / f"{role}-search.json").read_text())
+        if (baseline.get("strategy") != "legacy" or not baseline.get("published")
+                or not baseline.get("gates") or not all(baseline["gates"].values())
+                or any(baseline[k] != trace[k] for k in
+                       ("role", "browser", "input_sha256", "reference_sha256", "models", "start"))
+                or inject(html, styles(models, baseline["rules"])) !=
+                   (folder / f"{role}-auto.html").read_text(encoding="utf-8")):
+            raise ValueError("Unverified or incompatible fallback")
     css, frame = search(render_css, models, ref, initial, trace["priors"], trace, limit,
-                        strategy=strategy, memory=memory)
+                        strategy=strategy, memory=memory, baseline=baseline)
     revised = inject(html, css)
     candidates = []
     for _ in range(2):
@@ -130,8 +141,10 @@ def summary(reports):
                 lines.append(f"| {r['role']} | {name} | {start:.3f} | {end:.3f} | {start-end:.3f} |")
     for r in reports:
         if r["published"]:
+            if r.get("fallback_cards"):
+                lines += ["", "Restored from legacy: " + ", ".join(r["fallback_cards"])]
             selected = sum(t["result"] == "selected" for t in r["attempts"])
-            lines += ["", f"{r['role']} selected {selected} of {len(r['attempts'])} tested card "
+            lines += ["", f"{r['role']} search selected {selected} (before fallback) of {len(r['attempts'])} tested card "
                       f"changes over {len(r['passes'])} passes. All {len(r['controls'])} general "
                       f"checks and {len(r['card_controls'])} card actions passed."]
             counts = r.get("render_counts")
@@ -151,7 +164,11 @@ def main():
     parser.add_argument("--passes", type=int, choices=range(1, 13), default=MAX_PASSES)
     parser.add_argument("--strategy", choices=("legacy", "guided"), default="legacy")
     parser.add_argument("--memory", type=Path, help="Optional persistent strategy memory JSON")
+    parser.add_argument("--fallback", action="store_true",
+                        help="Compare against the trusted legacy run in visual-results/legacy")
     args = parser.parse_args()
+    if args.fallback and args.strategy != "guided":
+        parser.error("--fallback requires guided search")
     if args.memory and args.strategy != "guided":
         parser.error("--memory requires --strategy guided")
     memory = Memory.load(args.memory) if args.memory else Memory()
@@ -167,9 +184,11 @@ def main():
             for ext in ("css", "html", "png"):
                 (OUT / f"{role}-auto.{ext}").unlink(missing_ok=True)
             try:
-                optimize(browser, role, rows, args.passes, trace, args.strategy, memory)
+                optimize(browser, role, rows, args.passes, trace, args.strategy, memory, args.fallback)
                 if args.strategy == "guided":
-                    memory.observe(trace["attempts"])
+                    restored = set(trace.get("fallback_cards", []))
+                    memory.observe([dict(a, result="superseded") if a["card"] in restored
+                                    else a for a in trace["attempts"]])
                     trace["memory_after"] = memory.records.copy()
                     if args.memory:
                         memory.save(args.memory)

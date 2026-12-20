@@ -62,7 +62,7 @@ class Intelligence(unittest.TestCase):
             self.assertEqual(result.tobytes(), (frame() if block else frame(5,-3)).tobytes())
             self.assertEqual(bool(css.strip()), not block)
             self.assertEqual(trace["strategy"], "guided")
-            self.assertGreater(trace["render_counts"]["reused"],0)
+            self.assertGreater(trace["render_counts"]["reused"] + len(trace["component_cache"]["hits"]), 0)
             self.assertTrue(trace["diagnosis"])
 
     def test_benchmark_never_promotes_card_regression(self):

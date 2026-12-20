@@ -27,6 +27,9 @@ def compare(legacy, guided):
     return dict(legacy_mae=a, guided_mae=b, mae_change=b-a,
                 legacy_search_renders=x, guided_search_renders=y,
                 render_reduction_percent=round(100*(x-y)/x,2),
+                combined_search_renders=x+y,
+                component_cache_hits=len(guided.get("component_cache", {}).get("hits", [])),
+                fallback_cards=guided.get("fallback_cards", []),
                 card_deltas=cards, promotion_eligible=promoted)
 
 
@@ -40,7 +43,7 @@ def main():
         shutil.copy2(OUT/(role+"-search.json"), baseline/(role+"-search.json"))
     shutil.copy2(OUT/"automatic.md", baseline/"automatic.md")
     subprocess.run([sys.executable, "visual/optimize.py", "--strategy", "guided",
-                    "--memory", str(OUT/"correction-memory.json")], check=True)
+                    "--fallback", "--memory", str(OUT/"correction-memory.json")], check=True)
     report = {}
     for role in REFS:
         name = role+"-search.json"

@@ -4,6 +4,7 @@ from copy import deepcopy
 
 from PIL import Image, ImageChops
 
+from adaptive import RejectedCards, restore
 from components import intact, offset
 from run import error
 from intelligence import FIELDS, Memory, RenderCache, diagnose, schedule
@@ -120,7 +121,7 @@ def score(frame, targets, models):
     return {n: error(targets[n], frame.crop(m["box"])) for n, m in models.items()}
 
 
-def search(render_css, models, ref, initial, priors, trace, max_passes=MAX_PASSES, *, strategy="legacy", memory=None):
+def search(render_css, models, ref, initial, priors, trace, max_passes=MAX_PASSES, *, strategy="legacy", memory=None, baseline=None):
     """Probe independent cards in batches, then replay only winning rules."""
     targets = {n: ref.crop(m["box"]) for n, m in models.items()}
     best = score(initial, targets, models)
@@ -139,10 +140,15 @@ def search(render_css, models, ref, initial, priors, trace, max_passes=MAX_PASSE
              for n in models}
     trace["strategy_order"] = plans
 
+    rejected = RejectedCards()
+
     def render(states):
         return cache(styles(models, states))
 
     def choose(proposals, stage):
+        if strategy == "guided":
+            proposals = {n: rejected.filter(n, state[n], choices, best[n], MIN_GAIN, stage)
+                         for n, choices in proposals.items()}
         updates = {}
         def probe(candidates, depth=0):
             trial = {n: dict(s, **candidates[n][1]) if n in candidates else s
@@ -160,6 +166,8 @@ def search(render_css, models, ref, initial, priors, trace, max_passes=MAX_PASSE
                 better = value <= best[name]-MIN_GAIN
                 reason = ("geometry" if not safe else "below threshold" if not better
                           else "spill" if spill else "outscored")
+                if strategy == "guided" and safe and not spill and not better:
+                    rejected.remember(name, state[name], patch, value)
                 attempt = dict(card=name, stage=stage, proposal=label, patch=patch,
                                before=round(best[name], 6), after=round(value, 6), result=reason,
                                batch_size=len(candidates), depth=depth, cached=cached)
@@ -213,6 +221,9 @@ def search(render_css, models, ref, initial, priors, trace, max_passes=MAX_PASSE
         if scale == 1 and wins == 0:
             trace["stop"] = "no improving step"
             break
+    trace["component_cache"] = dict(entries=len(rejected.scores), hits=rejected.hits)
+    if strategy == "guided":
+        restore(state, best, baseline, trace)
     # Deliberately bypass cache for independent replay.
     frame, current = render_css(styles(models, state))
     trace["render_counts"] = dict(actual=cache.misses+1, reused=cache.hits,

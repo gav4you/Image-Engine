@@ -52,3 +52,18 @@ candidate ranking before broadening the patch space. Colors, imagery, background
 container positions, additional UI types and physical devices remain out of scope
 for this initial increment. Use unseen original designs as independent tests
 before asserting portability.
+
+## Adaptive benchmark update
+
+Run python visual/benchmark.py after visual/run.py with a fresh results directory.
+Guided search now caches clean below-threshold scores by card and full local rule
+state within one invocation. Remaining proposals are repacked. This assumes independent
+cards. A context-sensitive opportunity could be missed. Only fresh combined replay,
+control, repeatability, rollback and protected-pixel checks can authorize export.
+
+The benchmark passes --fallback to guided search. It requires a trusted, matching
+legacy run in visual-results/legacy. Losing cards inherit its rules before replay.
+Superseded trials receive no success credit. The trace includes raw guided card
+scores, restored names and cache hits. Standalone guided runs without --fallback
+do not load a baseline. Combined search cost includes legacy plus guided search,
+excluding validation captures. A cache hit counts a card evaluation, not a frame.
