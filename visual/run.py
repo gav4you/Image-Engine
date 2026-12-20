@@ -10,6 +10,7 @@ from PIL import Image, ImageChops, ImageStat
 from playwright.sync_api import sync_playwright
 
 from history_check import order_trial
+from components import SCAN
 
 OUT = Path("visual-results")
 SIZE = (1536, 864)
@@ -113,7 +114,8 @@ def main():
                 frame.save(OUT / (key + ".png"))
                 scores = metrics(ref, frame, role)
                 record = dict(id=key, file=str(source), sha256=digest(source),
-                              reference=digest(path), rgb_mae=scores, errors=errors, **audit)
+                              reference=digest(path), rgb_mae=scores, errors=errors,
+                              panels=page.evaluate(SCAN), **audit)
                 results.append(record)
                 print(key, scores["full"], "title", scores["title"], "bad images",
                       audit["bad_images"], "errors", errors, flush=True)
