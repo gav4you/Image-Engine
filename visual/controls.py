@@ -55,3 +55,35 @@ def inspect_controls(page, role, out):
     except Error as exc:
         checks["interaction_error"] = str(exc)[:350]
     return checks
+
+
+def inspect_cards(page, models):
+    """Require every action in the reconstructed cards to work and return focus."""
+    checks = {}
+    page.set_default_timeout(3000)
+    for name, model in models.items():
+        card = page.locator(model["selector"])
+        controls = card.locator("button, input, a[href]")
+        if controls.count() != model["controls"]:
+            raise ValueError(f"Unexpected control count in {name}")
+        for i in range(controls.count()):
+            node = controls.nth(i)
+            key = f"{name} / {i+1}"
+            if node.get_attribute("type") == "checkbox":
+                was = node.is_checked()
+                node.click()
+                toggled = node.is_checked() != was
+                node.click()
+                checks[key] = toggled and node.is_checked() == was
+            elif node.get_attribute("data-page"):
+                expected = node.get_attribute("data-page")
+                node.click()
+                drawer = page.locator("#drawer")
+                drawer.wait_for(state="visible")
+                matches = page.locator("#heading").inner_text() == expected
+                page.keyboard.press("Escape")
+                drawer.wait_for(state="hidden")
+                checks[key] = matches and node.evaluate("el => document.activeElement === el")
+            else:
+                raise ValueError(f"No action check for {key}")
+    return checks

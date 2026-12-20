@@ -10,7 +10,7 @@ from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
 from components import SCAN, components, intact
-from controls import inspect_controls
+from controls import inspect_cards, inspect_controls
 from engine import history_priors, score, search, within, MIN_GAIN, MAX_PASSES
 from run import OUT, BANDS, REFS, capture, digest, metrics, new_page, ready
 
@@ -61,7 +61,13 @@ def optimize(browser, role, rows, limit, trace):
         trace["start"] = start
         trace["priors"] = history_priors(role, rows, OUT, models, ref, start)
         print(role, "optimizer", list(models), flush=True)
-        css, frame = search(page, models, ref, initial, trace["priors"], trace, limit)
+
+    def render_css(rules):
+        # Always load styles before first paint, including during exploration.
+        with fresh(browser, inject(html, rules)) as trial:
+            return capture(trial), {m["name"]: m for m in trial.evaluate(SCAN)}
+
+    css, frame = search(render_css, models, ref, initial, trace["priors"], trace, limit)
     revised = inject(html, css)
     candidates = []
     for _ in range(2):
@@ -82,6 +88,10 @@ def optimize(browser, role, rows, limit, trace):
     trace.update(before=before, after=after, end=end, gates=gates)
     with fresh(browser, revised) as page:
         checks = inspect_controls(page, role+"-auto", OUT)
+    with fresh(browser, revised) as page:
+        card_controls = inspect_cards(page, models)
+    trace["card_controls"] = card_controls
+    gates["card_controls"] = bool(card_controls) and all(card_controls.values())
     trace["controls"] = checks
     gates["controls"] = bool(checks) and all(v is True for v in checks.values())
     gates["mobile_pixels"] = all(
@@ -116,6 +126,12 @@ def summary(reports):
             for name, start in r["start"].items():
                 end = r["end"][name]
                 lines.append(f"| {r['role']} | {name} | {start:.3f} | {end:.3f} | {start-end:.3f} |")
+    for r in reports:
+        if r["published"]:
+            selected = sum(t["result"] == "selected" for t in r["attempts"])
+            lines += ["", f"{r['role']} selected {selected} of {len(r['attempts'])} tested card "
+                      f"changes over {len(r['passes'])} passes. All {len(r['controls'])} general "
+                      f"checks and {len(r['card_controls'])} card actions passed."]
     body = "\n".join(lines) + "\n"
     (OUT / "automatic.md").write_text(body, encoding="utf-8")
     if os.getenv("GITHUB_STEP_SUMMARY"):

@@ -3,8 +3,8 @@ from pathlib import Path
 
 from PIL import Image, ImageChops
 
-from components import SCAN, intact, offset
-from run import capture, error
+from components import intact, offset
+from run import error
 
 # Only editable geometry and typography. No replacement artwork or hidden content.
 SELECTORS = {"heading": " > h2", "content": " > :not(h2)", "label": " b",
@@ -12,7 +12,7 @@ SELECTORS = {"heading": " > h2", "content": " > :not(h2)", "label": " b",
 PROPERTIES = {"size": ("font-size", "px"), "spacing": ("letter-spacing", "px"),
               "weight": ("font-weight", ""), "x": ("left", "px"), "y": ("top", "px")}
 MIN_GAIN = 0.02
-MAX_PASSES = 6
+MAX_PASSES = 10
 
 
 def styles(models, states):
@@ -118,9 +118,8 @@ def score(frame, targets, models):
     return {n: error(targets[n], frame.crop(m["box"])) for n, m in models.items()}
 
 
-def search(page, models, ref, initial, priors, trace, max_passes=MAX_PASSES):
+def search(render_css, models, ref, initial, priors, trace, max_passes=MAX_PASSES):
     """Probe independent cards in batches, then replay only winning rules."""
-    sheet = page.add_style_tag(content="/* browser search */")
     targets = {n: ref.crop(m["box"]) for n, m in models.items()}
     best = score(initial, targets, models)
     state = {n: {} for n in models}
@@ -128,10 +127,7 @@ def search(page, models, ref, initial, priors, trace, max_passes=MAX_PASSES):
     trace["passes"] = []
 
     def render(states):
-        sheet.evaluate("(sheet, value) => sheet.textContent = value", styles(models, states))
-        page.evaluate("document.fonts.ready")
-        risks = {m["name"]: m for m in page.evaluate(SCAN)}
-        return capture(page), risks
+        return render_css(styles(models, states))
 
     def choose(proposals, stage):
         updates = {}
