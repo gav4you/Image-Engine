@@ -74,7 +74,7 @@ def ready(page):
     }""")
 
 
-def new_page(browser, source):
+def new_page(browser, html):
     page = browser.new_page(viewport=dict(width=1536, height=864), device_scale_factor=1,
                             reduced_motion="reduce", locale="en-US", timezone_id="UTC",
                             service_workers="block")
@@ -82,7 +82,7 @@ def new_page(browser, source):
     page.route("**/*", lambda route: route.abort())
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)[:180]))
-    page.set_content(source.read_text(encoding="utf-8"), wait_until="load")
+    page.set_content(html, wait_until="load")
     return page, errors
 
 
@@ -94,7 +94,9 @@ def main():
     OUT.mkdir(exist_ok=True)
     results, failures = [], []
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=which("google-chrome") or which("chromium"))
+        browser = pw.chromium.launch(
+            executable_path=which("google-chrome") or which("chromium"),
+            args=["--disable-gpu", "--force-color-profile=srgb"])
         save("environment.json", dict(browser=browser.version, os=platform.platform(),
                                       viewport=SIZE, dpr=1, locale="en-US", timezone="UTC"))
         for role, name in REFS.items():
@@ -102,7 +104,7 @@ def main():
             ref = Image.open(path).convert("RGB")
             sources = history(role)
             for version, source in enumerate(sources, 1):
-                page, errors = new_page(browser, source)
+                page, errors = new_page(browser, source.read_text(encoding="utf-8"))
                 key = f"{role}-{version:02}"
                 audit = ready(page)
                 frame = capture(page)
@@ -118,13 +120,26 @@ def main():
                     if errors or audit["bad_images"]:
                         failures.append(key + " page or image error")
                     from trial import experiment
-                    css = experiment(page, role, ref, frame, OUT, capture, metrics, error, TITLES[role])
                     from controls import inspect_controls
-                    checks = inspect_controls(page, role, OUT, css)
+                    boxes = dict(title=TITLES[role])
+                    if role == "Student":
+                        boxes["shortcuts"] = BANDS[role]["shortcuts"]
+                    candidate, passed = experiment(browser, source, role, ref, frame, OUT,
+                                                   new_page, ready, capture, metrics, boxes)
+                    if not passed:
+                        failures.append(key + " failed visual trial")
+                    baseline = inspect_controls(page, role + "-original", OUT)
+                    save(role + "-original-checks.json", baseline)
+                    preview, bugs = new_page(browser, candidate)
+                    audit = ready(preview)
+                    checks = inspect_controls(preview, role, OUT)
                     save(role + "-checks.json", checks)
-                    print(role, "controls", checks, flush=True)
-                    if errors or any(value is not True for value in checks.values()):
+                    print(role, "original", baseline, "candidate", checks, flush=True)
+                    preview.close()
+                    if bugs or audit["bad_images"] or any(v is not True for v in checks.values()):
                         failures.append(key + " failed control checks")
+                    elif passed:
+                        (OUT / (role + "-preview.html")).write_text(candidate, encoding="utf-8")
                 page.close()
         browser.close()
     if failures:

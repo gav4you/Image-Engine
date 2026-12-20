@@ -1,0 +1,30 @@
+/* Teacher v05 comparison. The two modes have separate rules. */
+body.teacher:not(.mobile) .teacher-greeting h1 {
+  position: relative;
+  left: -6px;
+  top: -3px;
+}
+.teacher.mobile .teacher-top {
+  grid-template-columns: minmax(0, 1fr);
+  margin-inline: 0;
+}
+.teacher.mobile .teacher-top > .panel p {
+  white-space: normal;
+  line-height: 1.4;
+}
+.teacher.mobile .teacher-quick {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.teacher.mobile .teacher-quick button {
+  min-width: 0;
+  padding-inline: 4px;
+  font-size: clamp(17px, 5vw, 20px);
+}
+.teacher.mobile .teacher-class {
+  grid-template-columns: minmax(0, 32%) minmax(0, 1fr) 32px;
+  gap: 8px;
+}
+.teacher.mobile .teacher-class img {
+  width: 100%;
+  height: auto;
+}
