@@ -1,0 +1,51 @@
+"""Smoke checks for interactive prototypes. No external accounts or services."""
+from playwright.sync_api import Error
+
+
+def inspect_controls(page, role, out, css):
+    prefix = ".quick" if role == "Student" else ".teacher-quick"
+    checks = {}
+    page.set_default_timeout(2500)
+    try:
+        if css:
+            page.add_style_tag(content=css)
+        buttons = page.locator(prefix+" button")
+        checks["six_actions"] = buttons.count() == 6
+        for i in range(buttons.count()):
+            target = buttons.nth(i)
+            name = target.get_attribute("data-page")
+            target.click()
+            page.locator("#drawer").wait_for(state="visible")
+            checks[f"action_{i+1}"] = page.locator("#heading").inner_text() == name
+            page.locator("#drawer .close").click()
+            page.locator("#drawer").wait_for(state="hidden")
+            checks[f"focus_{i+1}"] = target.evaluate("el=>document.activeElement===el")
+        page.locator("#search").fill("Foundations")
+        page.locator("#search").press("Enter")
+        checks["search"] = "Foundations of Service" in page.locator("#drawer").inner_text()
+        page.keyboard.press("Escape")
+        page.locator("#drawer").wait_for(state="hidden")
+        page.locator("#search").fill("")
+        page.set_viewport_size(dict(width=390, height=844))
+        page.locator("#view-switch").click()
+        checks["mobile"] = page.locator("body.mobile").count() == 1
+        for width in (390, 320):
+            page.set_viewport_size(dict(width=width, height=844))
+            page.evaluate("document.fonts.ready")
+            checks[f"fits_{width}"] = page.evaluate(
+                "document.documentElement.scrollWidth <= innerWidth")
+            page.screenshot(path=str(out/f"{role}-mobile-{width}.png"), full_page=True)
+        page.set_viewport_size(dict(width=390, height=844))
+        page.locator("#mobile").click()
+        checks["menu_open"] = (page.locator("aside").is_visible()
+                               and page.locator("#mobile").get_attribute("aria-expanded") == "true")
+        page.locator("aside [data-page=Home]").click()
+        checks["menu_close"] = (not page.locator("aside").is_visible()
+                                and page.locator("#mobile").get_attribute("aria-expanded") == "false")
+        page.locator("#view-switch").click()
+        page.set_viewport_size(dict(width=1536, height=864))
+        checks["desktop_return"] = (page.locator("body.mobile").count() == 0
+                                    and page.locator("aside").is_visible())
+    except Error as exc:
+        checks["interaction_error"] = str(exc)[:350]
+    return checks

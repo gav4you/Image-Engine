@@ -118,7 +118,13 @@ def main():
                     if errors or audit["bad_images"]:
                         failures.append(key + " page or image error")
                     from trial import experiment
-                    experiment(page, role, ref, frame, OUT, capture, metrics, error, TITLES[role])
+                    css = experiment(page, role, ref, frame, OUT, capture, metrics, error, TITLES[role])
+                    from controls import inspect_controls
+                    checks = inspect_controls(page, role, OUT, css)
+                    save(role + "-checks.json", checks)
+                    print(role, "controls", checks, flush=True)
+                    if errors or any(value is not True for value in checks.values()):
+                        failures.append(key + " failed control checks")
                 page.close()
         browser.close()
     if failures:

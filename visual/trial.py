@@ -12,7 +12,7 @@ def experiment(page, role, ref, initial, out, capture, metrics, error, box):
         return {size:parseFloat(s.fontSize),spacing:parseFloat(s.letterSpacing)||0,
                 family:s.fontFamily,weight:s.fontWeight,rect:el.getBoundingClientRect().toJSON()};
     }""")
-    style = page.add_style_tag(content="")
+    style = page.add_style_tag(content="/* temporary title trial */")
     apply = lambda css: style.evaluate("(s, css)=>{s.textContent=css}", css)
     baseline = (initial, capture(page))
     target = ref.crop(box)
@@ -55,3 +55,4 @@ def experiment(page, role, ref, initial, out, capture, metrics, error, box):
         frames[i].save(out / (role+"-"+label+".png"))
     if passed:
         (out / (role+"-candidate.css")).write_text(chosen+"\n")
+    return chosen if passed else ""
