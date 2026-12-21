@@ -19,11 +19,17 @@ You need Python 3.12 or later, Chrome or Chromium, and Tesseract 5
 ```sh
 python -m pip install -r generator/requirements.txt
 python -m unittest discover -s generator -v
-python generator/run_all.py                    # all four references + prototypes
-python generator/build.py DESIGN.webp --out DIR [--title TEXT] [--holdout]
+python generator/run_all.py [--reader ppocr]   # all four references + prototypes
+python generator/build.py DESIGN.webp --out DIR [--title TEXT] [--holdout] [--reader ppocr]
 python generator/evaluate.py PAGE.html REFERENCE.webp [--ocr]
 python generator/ocrbench.py OUT.json --synthetic 22 [PAGE.html ...]   # text readers
 ```
+
+`--reader` picks the text reader for the build: `tesseract` (the default)
+or `ppocr`, PP-OCRv6 through RapidOCR. The requirements install RapidOCR
+3.10.1, whose wheel carries the PP-OCRv6 small models, and onnxruntime to
+run them on the CPU, so nothing is downloaded at build time. Scoring always
+reads with Tesseract, whichever reader built the page.
 
 `run_all.py` writes one folder per design to `visual-results/generator/`.
 Each folder holds `index.html`, `render.png`, `plate.png` (text removed),
@@ -47,8 +53,16 @@ drawing it in the same headless Chrome that scores the page.
 
 1. **Read text** (`ocr.py`). Tesseract runs on the picture at 2× scale in
    grey and in inverted grey. Adaptive-Otsu and Sauvola passes add only
-   confident words of four letters or more. Each word's glyph mask, ink box,
-   ink colour and background colour are measured from pixels.
+   confident words of four letters or more. With `--reader ppocr`, PP-OCRv6
+   reads the lines instead. Its per-character boxes split each line into
+   words at spaces and at separator symbols (•, ·, |, →, › and the like),
+   which it otherwise glues to the word before. Each word's line-height box
+   is then snapped to its glyphs. The background comes from the box's own
+   border, not a wider region whose edge could fall on a button's rim. Each
+   ink component goes to the nearest word or separator on its line, and a
+   word keeps those within 0.6 of a character's width of its box. Either
+   way, each word's glyph mask, ink box, ink colour and background colour
+   are measured from pixels.
 2. **Verify words** (`textfit.py`). Each word is drawn with canvas
    `fillText` and correlated with the design's own glyph coverage. Icons read
    as text ("eee" from a dot grid, "B" from a notes icon, "afl]" from a bar
@@ -115,6 +129,23 @@ instead of 26.225.
 - **Text recall:** share of the reference's OCR words that the render's OCR
   finds with the same text at an overlapping place (IoU ≥ 0.3). It always
   uses the two-pass OCR it was defined with.
+- **Word scores after Design2Code** ([Si et al. 2024](https://arxiv.org/abs/2403.03163),
+  reimplemented from the paper). The OCR words of the
+  reference and of the render are paired one-to-one with the
+  Jonker-Volgenant algorithm (scipy's `linear_sum_assignment`). Pairs need a
+  character Dice similarity of at least 0.5 and centres within 10% of the
+  page width, and the nearer word wins among repeats.
+  - **Matched text area:** the paired words' ink area over all words' ink
+    area, on both sides. Design2Code calls this Block-Match.
+  - **Text offset:** the mean centre offset of paired words in pixels, the
+    larger of x and y. This is Design2Code's Position, in pixels.
+  - **Text colour ΔE00:** the mean CIEDE2000 difference between paired
+    words' ink colours.
+
+  In the paper's human study, Block-Match, Position and Color each predicted
+  which page people preferred (logistic coefficients 0.74, 0.76 and 0.35).
+  Text similarity did not (−0.35), so it is reported only in `report.json`
+  as `text_dice`.
 
 ## Results
 
@@ -123,14 +154,21 @@ tools: Playwright 1.55.0, Tesseract 5.3.4, Python 3.13, viewport 1536×864 at
 1×. The source is this branch on top of `test/image-roundtrip` at 91ed03c.
 The references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 
-| Page | Kind | MAE | Raster coverage | Text recall | DOM text chars |
-|---|---|---|---|---|---|
-| Student `21320(7).webp` | generated | **5.703** | 29.5% | **89.2%** | 945 |
-| Teacher `21325(7).webp` | generated | **6.710** | 29.8% | **93.8%** | 1186 |
-| Rabbi `21326(1).webp` | engine test artifact (holdout) | **5.512** | 32.4% | **94.5%** | 878 |
-| Staff `21327(1).webp` | engine test artifact (holdout) | **6.505** | 31.6% | **87.0%** | 1310 |
-| Student v25 | hand-made prototype | 19.535 | 7.3% | 48.4% | 1081 |
-| Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.6% | 1284 |
+| Page | Kind | MAE | Raster coverage | Text recall | Matched text area | Text offset | Text colour ΔE00 | DOM text chars |
+|---|---|---|---|---|---|---|---|---|
+| Student `21320(7).webp` | generated | **5.703** | 29.5% | **89.2%** | 95.8% | **0.67 px** | **2.20** | 945 |
+| Teacher `21325(7).webp` | generated | **6.710** | 29.8% | **93.8%** | 94.0% | **0.69 px** | **2.38** | 1186 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **5.512** | 32.4% | **94.5%** | 93.8% | **0.82 px** | **2.07** | 878 |
+| Staff `21327(1).webp` | engine test artifact (holdout) | **6.505** | 31.6% | **87.0%** | 95.5% | **0.83 px** | **2.31** | 1310 |
+| Student v25 | hand-made prototype | 19.535 | 7.3% | 48.4% | 94.0% | 14.48 px | 4.91 | 1081 |
+| Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.6% | 94.4% | 13.46 px | 5.11 | 1284 |
+
+The word scores (see the scoring contract) agree with MAE and text recall.
+The generated pages' words sit under a pixel from the reference's words and
+differ in colour by about 2 ΔE00. The prototypes' words are 13–15 px away
+and about 5 ΔE00 off. Matched text area hardly separates the pages
+(94–96%): it counts a word as matched anywhere within 154 px, and the
+prototypes carry nearly the same words in roughly the same places.
 
 The CI run on the hosted ubuntu-24.04 runner uses the same Chrome build
 (158.0.8127.88), Tesseract and Python packages, with Python 3.12. Before the
@@ -273,7 +311,13 @@ the CPU:
 | Tesseract, psm 3 at 1× | 77.2% | 18.6% | 81.1% | 76.5% | 13.8% |
 | Tesseract, two passes (`tess2`, the recall metric's reader) | 81.4% | 17.2% | 92.3% | 86.6% | 5.1% |
 | Tesseract, four passes (`tess4`, what `build.py` reads) | 87.6% | 11.0% | 93.8% | 86.5% | 3.5% |
-| PP-OCRv6 small (`ppv6`) | **99.7%** | **0.1%** | **95.8%** | **94.2%** | **2.3%** |
+| PP-OCRv6 small (`ppv6`) | **99.7%** | **0.15%** | 95.8% | 94.2% | 2.3% |
+| PP-OCRv6 as `build.py --reader ppocr` reads (`ppocr`) | **99.7%** | 0.16% | **95.9%** | **94.5%** | **2.2%** |
+
+The `ppocr` row is the same reading after the build's separator split and
+glyph snapping (next section). The benchmark counts a word as in place
+when one box's centre falls inside the other, so the tighter boxes
+barely move these scores. They matter in the build.
 
 Each reader took about 0.5–2.5 s a page. Tesseract loses whole strips of
 light text on coloured headers and buttons, and reads icons as words.
@@ -284,13 +328,46 @@ text, which came from Tesseract, so they favour it. On the two hand-made
 prototypes alone, PP-OCRv6 read 96.9% and 97.5% of the words and `tess4`
 92.8% of each.
 
-PP-OCRv6 is not yet the generator's reader. Swapped into `build.py` as it
-is, it made every page worse (Rabbi MAE 5.512 → 7.775, text recall 94.5% →
-73.8%), and adding Tesseract's extra words did not help. The likely cause is
-its word boxes: they are line-height detector boxes, while glyph
-measurement, inpainting and the text fit expect boxes tight to the ink. The
-boxes need snapping to the glyphs first. PP-OCRv6 reads Latin-script
-languages, Chinese and Japanese, not Hebrew.
+### PP-OCRv6 as the build's reader
+
+`--reader ppocr` builds from PP-OCRv6's reading. The first attempt, using
+its boxes as they come, made every page worse (Rabbi MAE 5.512 → 7.775).
+Over 715 words both readers found on the four pages, PP-OCRv6's boxes are
+line-height, start a median 0.14 character widths right of the ink (up to
+0.52 at the 95th percentile) and end between 0.36 short and 0.57 past it.
+Its lines also glue separators to words. After the separator split and the
+glyph snapping described above, its boxes and Tesseract's measured ink
+boxes agree on the words both read, with a median IoU of 1.00 on all four
+pages. Building with each reader:
+
+| Page | MAE, Tesseract → PP-OCRv6 | Text recall |
+|---|---|---|
+| Student | 5.703 → **5.385** | 89.2% → 88.1% |
+| Teacher | 6.710 → **6.666** | 93.8% → **94.2%** |
+| Rabbi | **5.512** → 5.853 | 94.5% → 94.5% |
+| Staff | 6.505 → **6.143** | 87.0% → **88.9%** |
+
+Tesseract stays the default. The switch needed a lower MAE on every page
+and no lower text recall, and Rabbi and Student miss it.
+
+Rabbi's whole loss is its photo heading: the tiles of "Good Morning, Rabbi"
+account for all 0.34. With Tesseract, two of its words had loose boxes,
+failed verification and stayed in the photo. With PP-OCRv6 they become live
+text, as the headings of the other three pages already did with either
+reader.
+
+On Student, the slightly different plate made the box finder merge the
+three lower cards into one gradient box: 33 containers instead of 40, and
+raster coverage of 33.2% instead of 29.5%.
+
+A hybrid that took Tesseract's box wherever both readers found a word was
+never better than PP-OCRv6 alone (Rabbi 5.868, Staff 6.259), so it was
+removed.
+
+The fixes were diagnosed on Rabbi, a holdout: "Home" drawn as tall as its
+button, and the glued separators of "Torah • Guidance • Community •
+Growth". The Rabbi and Staff rows are therefore not clean holdout results.
+PP-OCRv6 reads Latin-script languages, Chinese and Japanese, but not Hebrew.
 
 ## Known failures
 
@@ -316,6 +393,16 @@ languages, Chinese and Japanese, not Hebrew.
   spacing, down to its limit of −0.12em, and some letters touch. OCR then misses a few
   headings whose weight is right, such as Rabbi's "Upcoming Appointments"
   and Teacher's "Feedback".
+- **Text over photos becomes live text over a smeared photo.** Telea
+  inpainting cannot rebuild a photograph under removed letters, and IESans
+  is not the pictures' lettering. Keeping Rabbi's photo heading in the
+  picture cost 0.34 less MAE than rebuilding it, and every page has such a
+  heading. Leaving text in the picture would break the rule that text is
+  real DOM. The intended fix is a photo inpainting model (see *Ideas from
+  other projects*).
+- **The box finder is sensitive to the plate.** A few changed words can
+  merge or split containers. With the PP-OCRv6 reader, Student's three
+  lower cards became one gradient box.
 - **Soft shadows are rarely fitted.** Most cards get none, and the halo is
   left as page colour or picked up by a nearby image.
 - **Icons are images**, not SVG or an icon font, and photos are lossless
@@ -328,18 +415,66 @@ languages, Chinese and Japanese, not Hebrew.
   "Beis Midrash". The generator follows the picture, and the holdout page is
   not a role build.
 
+## Ideas from other projects
+
+Two web surveys on 2026-12-21 looked for the most used open projects in
+these areas:
+
+- screenshot-to-code generators and their benchmarks
+- UI screen parsing
+- OCR engines
+- inpainting
+- raster-to-vector tracing
+- image-comparison metrics
+
+No code was copied. Two ideas are in this branch:
+
+- **Per-character boxes** from [RapidOCR](https://github.com/RapidAI/RapidOCR)
+  (Apache-2.0): the `--reader ppocr` path.
+- **Word scores** from the [Design2Code](https://arxiv.org/abs/2403.03163)
+  benchmark, reimplemented from the paper: matched text area, text offset and
+  text colour ΔE00.
+
+Candidates for next steps, most useful first. Each licence must be checked
+before adoption:
+
+1. **A photo inpainting model.** [MI-GAN](https://github.com/Picsart-AI-Research/MI-GAN)
+   offers a pre-generated ONNX pipeline; [LaMa](https://github.com/advimman/lama)
+   is larger. Either would let text over the hero photo become live text
+   without Telea's smear. Telea would stay for flat surfaces.
+2. **Flex layout from the container tree.** LayoutCoder (ISSTA 2025)
+   projects element boxes onto both axes and splits at the widest gaps into
+   nested rows and columns, without an LLM. That would address the fixed
+   layout.
+3. **Icons as SVG.** [vtracer](https://github.com/visioncortex/vtracer) 1.0
+   traces bitmaps from Python (`convert_pixels`). Matching icons against open
+   icon sets first would give exact shapes, and pages would shrink.
+4. **Hebrew.** PP-OCRv6 does not read it, but Tesseract's `heb` and
+   `script/Hebrew` models do. Lines in Hebrew script could go to Tesseract.
+5. **A perceptual score** next to MAE, such as
+   [NVIDIA FLIP](https://github.com/NVlabs/flip).
+6. **Voting across readers.** Pair words across Tesseract, PP-OCRv6 and a
+   third recogniser, then vote per character.
+
+Set aside:
+
+- LLM generators such as [screenshot-to-code](https://github.com/abi/screenshot-to-code):
+  they need a cloud model.
+- Vision-language OCR models: the surveyed ones are slow without a GPU.
+- Detectors built on Ultralytics YOLOv8: AGPL-3.0.
+
 ## Files
 
 | File | Role |
 |---|---|
 | `build.py` | pipeline and CLI for one or more designs |
 | `run_all.py` | all references, prototype scores, summary, regression limits |
-| `ocr.py` | Tesseract passes, plausibility filter, glyph measurement, line grouping |
+| `ocr.py` | Tesseract passes, PP-OCRv6 reader (separator split, glyph snapping), plausibility filter, glyph measurement, line grouping |
 | `segment.py` | plate, components, fills, shapes, snapping, growth, shadows, image regions |
 | `textfit.py` | canvas metrics, word verification, analytic text fit, render refinement |
 | `emit.py` | nested absolutely positioned HTML with embedded fonts and images, per-word placement |
 | `render.py` | headless Chrome under the capture contract |
-| `evaluate.py` | MAE, raster coverage, text recall |
+| `evaluate.py` | MAE, raster coverage, text recall, Design2Code-style word scores (CIEDE2000) |
 | `ocrbench.py` | text-reading benchmark against DOM ground truth |
 | `test_generator.py` | synthetic-image unit tests and a render → rebuild round trip |
 | `fonts/` | IESans WOFF2 subsets (OFL 1.1) and the script that builds them |

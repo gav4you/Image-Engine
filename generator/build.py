@@ -1,9 +1,11 @@
 """Generate a self-contained HTML page from a picture of a website.
 
     python generator/build.py DESIGN.webp --out DIR [--title TEXT] [--holdout]
+                              [--reader tesseract|ppocr]
 
 Stages (see generator/README.md):
-1. OCR both polarities, measure every word's glyphs from pixels (ocr.py).
+1. Read the text (multi-pass Tesseract or PP-OCRv6; ocr.py) and measure
+   every word's glyphs from pixels.
 2. Verify words by synthesis in the browser; icons misread as text are dropped.
 3. Inpaint verified text away to get the plate (segment.py).
 4. Flat plate regions become CSS containers with fills, radii, borders, shadows.
@@ -48,7 +50,8 @@ def tree(nodes):
             for c in sorted(nodes, key=lambda k: -k.area)]
 
 
-def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print):
+def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print,
+          reader="tesseract"):
     t0 = time.time()
     timings = {}
     image = Image.open(path).convert("RGB")
@@ -56,7 +59,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
     own = browser is None
     browser = browser or Browser()
     try:
-        words = ocr.measured_words(image)
+        words = ocr.measured_words(image, reader=reader)
         timings["ocr"] = time.time() - t0
         browser.load(textfit.font_page())
         metrics = textfit.Metrics(browser)
@@ -120,7 +123,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         boxes_mae = evaluate.mae(boxes_only, plate)
         timings["evaluate"] = time.time() - t0 - sum(timings.values())
         report = dict(
-            source=str(path), title=page_title, holdout=holdout,
+            source=str(path), title=page_title, holdout=holdout, reader=reader,
             score=scores, plate_vs_containers_mae=round(boxes_mae, 3),
             words=len(words), dropped_words=[(w.text, round(w.match, 3)) for w in dropped],
             lines=len(texts), containers=count(roots), patches=len(patches),
@@ -158,11 +161,13 @@ def main():
     ap.add_argument("--title")
     ap.add_argument("--holdout", action="store_true",
                     help="label output as an engine test artifact, not a role build")
+    ap.add_argument("--reader", choices=ocr.READERS, default="tesseract",
+                    help="text reader (default %(default)s)")
     args = ap.parse_args()
     with Browser() as browser:
         for design in args.design:
             sub = Path(args.out) / Path(design).stem if len(args.design) > 1 else Path(args.out)
-            build(design, sub, args.title, args.holdout, browser)
+            build(design, sub, args.title, args.holdout, browser, reader=args.reader)
 
 
 if __name__ == "__main__":

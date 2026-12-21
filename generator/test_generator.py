@@ -19,6 +19,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import emit  # noqa: E402
+import evaluate  # noqa: E402
+import ocr  # noqa: E402
 import segment  # noqa: E402
 import textfit  # noqa: E402
 
@@ -233,6 +235,99 @@ class TextTests(unittest.TestCase):
         self.assertIn("font-family:'IESans'", html.replace('"', "'"))
         self.assertNotIn("http://", html.split("<body", 1)[1])
         self.assertNotIn("https://", html.split("<body", 1)[1])
+
+
+def chars_of(text, x=10.0, width=10.0, top=10.0, bottom=40.0):
+    """Reader characters for `text`: one line-height box per non-space char."""
+    out = []
+    for ch in text:
+        if not ch.isspace():
+            out.append((ch, 0.99, (x, top, x + width, bottom)))
+        x += width
+    return out
+
+
+class ReaderTests(unittest.TestCase):
+    def test_split_line_drops_separators(self):
+        # PP-OCRv6 reads "Torah • Guidance • Community" as "Torah·Guidance· Community".
+        text = "Torah·Guidance· Community"
+        words, separators = ocr.split_line(text, chars_of(text))
+        self.assertEqual([w for w, _, _ in words], ["Torah", "Guidance", "Community"])
+        self.assertEqual(len(separators), 2)
+        self.assertEqual(words[0][2], (10.0, 10.0, 60.0, 40.0))       # T..h
+        self.assertEqual(words[1][2][0], 70.0)                         # G, after the dot
+        self.assertEqual(separators[0], (60.0, 10.0, 70.0, 40.0))
+
+    def test_split_line_survives_misaligned_characters(self):
+        words, separators = ocr.split_line("View All →", chars_of("ViewAll"))
+        self.assertEqual([w for w, _, _ in words], ["View", "All"])
+        self.assertEqual(separators, [])
+
+    def test_snap_skips_button_rim_icon_and_separator(self):
+        # White glyphs on a blue pill on a navy page, a house icon to the
+        # left and a dot separator to the right. The reader's box is line
+        # height and 2px off, so a wider search region crosses the pill's rim.
+        img = np.full((90, 220, 3), (2, 33, 80), np.uint8)
+        img[20:63, 5:215] = (24, 86, 178)
+        white = (250, 250, 250)
+        img[30:52, 14:36] = white                               # icon
+        for x0, x1 in ((58, 60), (63, 72), (75, 84), (87, 94)):  # "l" then three letters
+            img[34:49, x0:x1] = white
+        img[40:44, 101:105] = white                             # separator dot
+        img[34:49, 112:140] = white                             # next word
+        box, dot, nxt = (62.0, 27.0, 96.0, 56.0), (98.0, 27.0, 108.0, 56.0), (110.0, 27.0, 142.0, 56.0)
+        reach = ocr.REACH * (box[2] - box[0]) / 4
+        self.assertEqual(ocr.snap(img, box, [dot, nxt], reach), (58, 34, 94, 49))
+        bare = np.full((90, 220, 3), (2, 33, 80), np.uint8)
+        bare[20:63, 5:215] = (24, 86, 178)
+        bare[34:49, 63:72] = (40, 100, 190)                     # too faint to be text
+        self.assertIsNone(ocr.snap(bare, box, [dot, nxt], reach))  # the rim is not ink
+
+    @unittest.skipUnless(ocr.pp_available(), "needs rapidocr and onnxruntime")
+    def test_pp_reader_splits_glued_separators(self):
+        from PIL import Image, ImageDraw, ImageFont
+        img = Image.new("RGB", (480, 120), (15, 23, 60))
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle((20, 30, 460, 90), radius=12, fill=(24, 86, 178))
+        draw.text((40, 42), "Alpha · Beta · Gamma", font=ImageFont.load_default(size=28),
+                  fill=(255, 255, 255))
+        words = sorted(ocr.read_pp(np.asarray(img)), key=lambda w: w.box[0])
+        self.assertEqual([w.text for w in words], ["Alpha", "Beta", "Gamma"])
+        for w in words:                      # on the glyphs, not the pill
+            self.assertGreater(w.box[1], 40)
+            self.assertLess(w.box[3], 80)
+
+
+def measured(text, box, color=(0, 0, 0)):
+    word = ocr.Word(text, 90.0, box, "test")
+    word.ink, word.color = box, color
+    return word
+
+
+class EvaluateTests(unittest.TestCase):
+    def test_ciede2000_matches_published_pairs(self):
+        # Sharma, Wu and Dalal (2005) test data, including the hue wrap-around.
+        for a, b, want in [((50.0, 2.6772, -79.7751), (50.0, 0.0, -82.7485), 2.0425),
+                           ((50.0, 2.49, -0.001), (50.0, -2.49, 0.0009), 7.1792),
+                           ((50.0, 2.49, -0.001), (50.0, -2.49, 0.0011), 7.2195),
+                           ((50.0, 2.5, 0.0), (73.0, 25.0, -18.0), 27.1492),
+                           ((60.2574, -34.0099, 36.2677), (60.4626, -34.1751, 39.4387), 1.2644)]:
+            self.assertAlmostEqual(float(evaluate.ciede2000(a, b)), want, places=4)
+        np.testing.assert_allclose(evaluate.lab([255, 255, 255]), [100, 0, 0], atol=1e-3)
+
+    def test_text_match_pairs_repeats_by_place(self):
+        ref = [measured("View", (100, 100, 140, 112)), measured("View", (200, 100, 240, 112)),
+               measured("Total", (100, 300, 150, 312))]
+        found = [measured("View", (202, 101, 242, 113), (40, 40, 40)),
+                 measured("View", (101, 100, 141, 112)), measured("8", (100, 300, 110, 312))]
+        got = evaluate.text_match(ref, found)
+        self.assertEqual(got["text_pairs"], 2)                  # "8" is not "Total"
+        self.assertAlmostEqual(got["text_offset_px"], 1.5)      # offsets 1 and 2, not 99 and 102
+        self.assertAlmostEqual(got["text_matched_area"], 1920 / 2640, places=4)
+        self.assertEqual(got["text_dice"], 1.0)
+        grey = float(evaluate.ciede2000(evaluate.lab((0, 0, 0)), evaluate.lab((40, 40, 40))))
+        self.assertAlmostEqual(got["text_color_de"], grey / 2, places=3)
+        self.assertEqual(evaluate.text_match(ref, [])["text_pairs"], 0)
 
 
 def _browser_ready():

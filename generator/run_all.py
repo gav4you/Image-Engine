@@ -1,6 +1,6 @@
 """Build every reference design, score the hand-made prototypes, write a summary.
 
-    python generator/run_all.py [--out visual-results/generator]
+    python generator/run_all.py [--out visual-results/generator] [--reader tesseract]
 
 Student and Teacher are built as generated role pages. Rabbi and Staff are
 held out: they are built only as engine test artifacts (labelled in the page)
@@ -23,6 +23,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import evaluate  # noqa: E402
+import ocr  # noqa: E402
 from build import build  # noqa: E402
 from render import Browser  # noqa: E402
 
@@ -43,20 +44,27 @@ LIMITS = dict(mae=10.0, text_recall=0.75, raster_coverage=0.40)
 
 
 def row(name, kind, scores, extra=""):
+    def num(key, fmt):
+        value = scores.get(key)
+        return "–" if value is None else format(value, fmt)
     return (f"| {name} | {kind} | {scores['mae']:.3f} | {scores['raster_coverage']:.1%} | "
-            f"{scores.get('text_recall', float('nan')):.1%} | {scores['dom_text_chars']} | {extra} |")
+            f"{num('text_recall', '.1%')} | {num('text_matched_area', '.1%')} | "
+            f"{num('text_offset_px', '.2f')} | {num('text_color_de', '.2f')} | "
+            f"{scores['dom_text_chars']} | {extra} |")
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", default=str(ROOT / "visual-results" / "generator"))
+    ap.add_argument("--reader", choices=ocr.READERS, default="tesseract",
+                    help="text reader for the builds; scoring always reads with Tesseract")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     results, failures = [], []
     with Browser() as browser:
         for name, ref, title, holdout in DESIGNS:
-            _, report = build(REFS / ref, out / name, title, holdout, browser)
+            _, report = build(REFS / ref, out / name, title, holdout, browser, reader=args.reader)
             html = (out / name / "index.html").read_text(encoding="utf-8")
             source = np.asarray(Image.open(REFS / ref).convert("RGB"))
             scores, _ = evaluate.evaluate(html, source, ocr=True, browser=browser)
@@ -82,17 +90,19 @@ def main():
 
     environment = dict(browser=version, python=platform.python_version(),
                        platform=platform.platform(), viewport="1536x864@1x",
-                       limits=LIMITS)
+                       reader=args.reader, limits=LIMITS)
     (out / "summary.json").write_text(json.dumps(dict(environment=environment, results=results),
                                                  indent=2), encoding="utf-8")
-    lines = ["| Page | Kind | MAE | Raster coverage | Text recall | DOM text chars | Notes |",
-             "|---|---|---|---|---|---|---|"]
+    lines = ["| Page | Kind | MAE | Raster coverage | Text recall | Matched text area | "
+             "Text offset (px) | Text colour ΔE00 | DOM text chars | Notes |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         extra = (f"{r['containers']} containers, {r['rasters']} images, {r['lines']} text lines, "
                  f"{r['html_bytes'] // 1024} KB, {r['seconds']} s" if "containers" in r else r["page"])
         lines.append(row(r["name"], r["kind"], r["scores"], extra))
     table = "\n".join(lines)
-    (out / "summary.md").write_text(f"Browser {version}, viewport 1536x864 at 1x.\n\n{table}\n",
+    (out / "summary.md").write_text(f"Browser {version}, viewport 1536x864 at 1x, "
+                                    f"reader {args.reader}.\n\n{table}\n",
                                     encoding="utf-8")
     print(table)
     if failures:

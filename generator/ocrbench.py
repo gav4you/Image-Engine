@@ -10,16 +10,19 @@ machines give other numbers. Engines:
 
   tess-plain  Tesseract psm 3 on the 1x grey screenshot (plain usage)
   tess2       the two-pass reading the text-recall metric uses
-  tess4       tess2 plus the adaptive passes (what build.py reads)
-  ppv6        PP-OCRv6 small through RapidOCR 3 (pip install rapidocr), with
-              its own word boxes; skipped when RapidOCR is not installed
+  tess4       tess2 plus the adaptive passes (build.py --reader tesseract)
+  ppv6        PP-OCRv6 small through RapidOCR 3 as it comes, with its own
+              word boxes
   ppv6-2x     the same on a 2x upscale
+  ppocr       build.py --reader ppocr: PP-OCRv6 split at separators, boxes
+              snapped to the glyphs
+
+The PP-OCRv6 engines are skipped when rapidocr or onnxruntime is missing.
 
 Scores per page: exact and loose word recall (same text at the same place),
 precision of the engine's words, and line CER (edit distance of each true
 line against the engine words that fall inside it).
 """
-import importlib.util
 import json
 import random
 import re
@@ -141,15 +144,24 @@ def ppv6(scale):
     return run
 
 
+def generator_reader(reader):
+    """The generator's own readers (ocr.measured_words), boxes as measured ink."""
+    def run(img):
+        return [(w.text, w.ink) for w in ocr.measured_words(img, reader=reader)]
+    return run
+
+
 ENGINES = {"tess-plain": tess_plain, "tess2": tess_gen(False), "tess4": tess_gen(True),
-           "ppv6": ppv6(1), "ppv6-2x": ppv6(2)}
+           "ppv6": ppv6(1), "ppv6-2x": ppv6(2),
+           "ppocr": generator_reader("ppocr")}
+NEEDS_PP = ("ppv6", "ppv6-2x", "ppocr")
 
 
 def available():
-    if importlib.util.find_spec("rapidocr"):
+    if ocr.pp_available():
         return list(ENGINES)
-    print("RapidOCR is not installed; the ppv6 engines are skipped.")
-    return [e for e in ENGINES if not e.startswith("ppv6")]
+    print("RapidOCR or onnxruntime is not installed; the PP-OCRv6 engines are skipped.")
+    return [e for e in ENGINES if e not in NEEDS_PP]
 
 
 # ---- scoring -------------------------------------------------------------
