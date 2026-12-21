@@ -22,6 +22,7 @@ python -m unittest discover -s generator -v
 python generator/run_all.py                    # all four references + prototypes
 python generator/build.py DESIGN.webp --out DIR [--title TEXT] [--holdout]
 python generator/evaluate.py PAGE.html REFERENCE.webp [--ocr]
+python generator/ocrbench.py OUT.json --synthetic 22 [PAGE.html ...]   # text readers
 ```
 
 `run_all.py` writes one folder per design to `visual-results/generator/`.
@@ -244,6 +245,48 @@ Tried and removed:
   and fragments from icons and photo texture. MAE improved slightly on
   Student but got worse on both holdouts.
 
+## Text-reading benchmark
+
+The text-recall score compares Tesseract with itself, so it cannot say how
+well the engine reads. `ocrbench.py` scores readers against exact answers:
+it renders HTML pages and takes each visible word's text and box from the
+DOM, so no hand labels are needed. A word counts as read when a reader
+returns the same text at the same place. Line CER is the edit distance
+between each true line and the reader's words inside it.
+
+`--synthetic N` adds generated dashboards with a header, cards, buttons and
+figures in eleven system fonts (Lato, Inter, DejaVu Sans and Serif,
+Liberation Sans and Serif, FreeSans, Carlito, Caladea, Bitstream Charter
+and JetBrains Mono); every third page is dark. Measured 2026-12-21 in the
+same browser on 22 synthetic pages and 6 DorShav-style pages (the four
+generated pages and the two prototypes), with Tesseract 5.3.4 and RapidOCR
+3.10.1, whose bundled PP-OCRv6 small models ran on onnxruntime 1.32.0 on
+the CPU:
+
+| Reader | Synthetic: words read | Synthetic: line CER | DorShav: words read | DorShav: precision | DorShav: line CER |
+|---|---|---|---|---|---|
+| Tesseract, psm 3 at 1× | 77.2% | 18.6% | 81.1% | 76.5% | 13.8% |
+| Tesseract, two passes (`tess2`, the recall metric's reader) | 81.4% | 17.2% | 92.3% | 86.6% | 5.1% |
+| Tesseract, four passes (`tess4`, what `build.py` reads) | 87.6% | 11.0% | 93.8% | 86.5% | 3.5% |
+| PP-OCRv6 small (`ppv6`) | **99.7%** | **0.1%** | **95.8%** | **94.2%** | **2.3%** |
+
+Each reader took about 0.5–2.5 s a page. Tesseract loses whole strips of
+light text on coloured headers and buttons, and reads icons as words.
+RapidOCR's older PP-OCRv3 bundle read the synthetic pages' letters well
+(0.8% line CER) but ran English words together ("FoundationsofService") and
+found 90.1% of all words. The four generated pages carry the generator's own
+text, which came from Tesseract, so they favour it. On the two hand-made
+prototypes alone, PP-OCRv6 read 96.9% and 97.5% of the words and `tess4`
+92.8% of each.
+
+PP-OCRv6 is not yet the generator's reader. Swapped into `build.py` as it
+is, it made every page worse (Rabbi MAE 5.512 → 7.775, text recall 94.5% →
+73.8%), and adding Tesseract's extra words did not help. The likely cause is
+its word boxes: they are line-height detector boxes, while glyph
+measurement, inpainting and the text fit expect boxes tight to the ink. The
+boxes need snapping to the glyphs first. PP-OCRv6 reads Latin-script
+languages, Chinese and Japanese, not Hebrew.
+
 ## Known failures
 
 - **Icons read as text survive** when the reading is a real word or
@@ -292,5 +335,6 @@ Tried and removed:
 | `emit.py` | nested absolutely positioned HTML with embedded fonts and images, per-word placement |
 | `render.py` | headless Chrome under the capture contract |
 | `evaluate.py` | MAE, raster coverage, text recall |
+| `ocrbench.py` | text-reading benchmark against DOM ground truth |
 | `test_generator.py` | synthetic-image unit tests and a render → rebuild round trip |
 | `fonts/` | IESans WOFF2 subsets (OFL 1.1) and the script that builds them |
