@@ -110,12 +110,13 @@ reproducible: with system fonts the same page drifted by up to 1.28 MAE.
 
 ## Scoring contract
 
-Scores use the capture contract of `visual/run.py`, with text always drawn
-in greyscale:
+Scores use the capture contract of `visual/run.py`, with text rendering
+pinned:
 
 - headless Chrome at a 1536×864 viewport, device scale factor 1, en-US, UTC
 - reduced motion, service workers blocked, every network request aborted
-- `--disable-gpu --force-color-profile=srgb`, plus `--disable-lcd-text`
+- `--disable-gpu --force-color-profile=srgb`, plus `--disable-lcd-text` and
+  a fontconfig file that draws text unhinted and in greyscale
 - capture after fonts, decoded images and two animation frames
 - each evaluation in a fresh browser context
 
@@ -123,15 +124,21 @@ The last rule matters. The two prototypes declare the same font family with
 different files. In a reused context the Teacher prototype scored 26.608
 instead of 26.225.
 
-Greyscale text matters too. Chrome follows the system's font configuration,
-and on the GitHub runner it drew the generated pages' text with subpixel
-(LCD) antialiasing: orange and blue fringes there, grey edges here. The
-fringes raised the text colour score from about 2 to about 8
-ΔE00. Here, with fontconfig set to RGB subpixel order, the same happened
-(7.2–8.0) and every built page changed, because the build also draws text
-in the browser. With `--disable-lcd-text` that setting changes nothing: the
-pages are byte-identical and score the same. The prototypes' text was drawn
-in greyscale on both machines.
+Pinned text rendering matters too. Chrome draws text as the system's font
+configuration says. The GitHub runner's, Ubuntu's defaults, asks for
+subpixel (LCD) antialiasing and slight hinting. The container these
+numbers come from assigns greyscale and no hinting. Under the runner's
+settings, the generated pages' text gets orange and blue fringes, the text
+colour score rises from about 2 to about 8 ΔE00, and the build itself
+changes, because it draws text in the browser to verify and fit words.
+With those settings copied into a fontconfig file here, the code before
+the pin built pages byte-identical to the runner's, with the same scores
+(Student 6.039 instead of 5.703). So the settings explain the whole gap
+between CI and local numbers for generated pages; CPU differences played
+no part. The browser now gets a fontconfig file that keeps the system's
+fonts and assigns unhinted greyscale text, and `--disable-lcd-text` covers
+systems without fontconfig. Under the runner's settings the pages are then
+byte-identical to the ones built here.
 
 - **MAE:** mean absolute RGB error (0–255) against the reference.
 - **Raster coverage:** share of the frame whose topmost painted layer is an
@@ -196,13 +203,15 @@ measured:
 
 The prototypes scored 19.534 and 26.221 MAE on CI in all three runs.
 
-Each machine reproduces its own numbers exactly. The prototypes agree within
-0.004, so rendering differences are tiny, but the generated pages themselves
-differ: Teacher's page has 42 containers and 125 images on CI, and 43 and
-121 here. The likely cause is
-tiny floating-point differences between CPUs in OpenCV, BLAS and Skia. They
-flip near-tie decisions, such as whether a word passes verification or which
-refinement variant wins. The regression limits allow for this.
+Each machine reproduces its own numbers exactly. Until the text rendering
+was pinned (see the scoring contract), the runner drew text with subpixel
+antialiasing and slight hinting, so it built slightly different pages:
+Teacher's had 42 containers and 125 images on CI, and 43 and 121 here.
+Copying the runner's font settings here reproduced its pages byte for byte,
+so CPU differences played no part. With the pin, the same settings give
+the pages built here. The prototypes still differ by a few thousandths of
+MAE between the machines, because some of their text falls back to system
+fonts that differ. The regression limits leave room for such differences.
 
 The `visual/` optimiser's best CSS refinements of the prototypes score
 15.99 (Student) and 20.14 (Teacher). On the two roles with prototypes, the
@@ -389,6 +398,10 @@ PP-OCRv6 reads Latin-script languages, Chinese and Japanese, but not Hebrew.
 - **Mixed-weight lines get one weight.** "**Learn:** Module 3, Lesson 2" is
   drawn in a single weight, so the line is too wide and its two parts
   overlap. The same happens in other "label: value" rows.
+- **White text on a coloured button can go unread.** With slightly hinted
+  greyscale text, Tesseract read neither word of the round-trip test's
+  "Continue learning" on a blue pill. Pinned rendering avoids it in the
+  tests and scores, but pictures of hinted text can still hit it.
 - **Small light-grey text is dropped** when its synthesis correlation is
   low, for example Teacher's "2h", "4h", "6h", "18" and "AM". It stays in
   the picture (a raster) instead of becoming text. A word next to such a
