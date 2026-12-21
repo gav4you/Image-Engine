@@ -1,0 +1,183 @@
+"""Write the scene (containers, rasters, text) as one self-contained HTML page.
+
+Every element is absolutely positioned inside its innermost container, so the
+DOM nests the way the design does: a card holds its icon images, its pills and
+its text. Text stays live DOM text in embedded IESans fonts; images are only
+used for pictorial regions the containers cannot describe.
+"""
+import base64
+from dataclasses import dataclass, field
+from html import escape
+from io import BytesIO
+from pathlib import Path
+
+from PIL import Image
+
+from segment import radius_css, rgb
+
+FONTS = Path(__file__).resolve().parent / "fonts"
+
+
+@dataclass
+class Raster:
+    box: tuple
+    image: Image.Image
+    parent: object = None
+    _uri: str = None
+
+    def data_uri(self):
+        if self._uri is None:
+            buf = BytesIO()
+            self.image.save(buf, "WEBP", lossless=True, quality=100, method=4)
+            self._uri = "data:image/webp;base64," + base64.b64encode(buf.getvalue()).decode()
+        return self._uri
+
+
+@dataclass
+class Text:
+    runs: list                    # [(text, colour)]
+    x: float                      # pen origin (left of the first advance)
+    baseline: float
+    weight: int
+    size: float
+    letter: float = 0.0
+    word: float = 0.0
+    ascent: float = 0.0           # layout ascent in px for line-height: normal
+    tag: str = "p"
+    box: tuple = None             # measured ink box in the design
+    parent: object = None
+    words: list = field(default_factory=list)
+
+    @property
+    def text(self):
+        return " ".join(t for t, _ in self.runs)
+
+
+def inner(parent, box):
+    """Innermost container whose outer box holds box."""
+    best = None
+    for c in sorted(parent, key=lambda c: c.area):
+        x0, y0, x1, y1 = c.box
+        if x0 - 1 <= box[0] and y0 - 1 <= box[1] and box[2] <= x1 + 1 and box[3] <= y1 + 1:
+            deeper = inner(c.children, box)
+            best = deeper or c
+            break
+    return best
+
+
+def attach(roots, rasters, texts):
+    for c in walk(roots):
+        c.rasters, c.texts = [], []
+    top_rasters, top_texts = [], []
+    for r in rasters:
+        r.parent = inner(sorted(roots, key=lambda c: c.area), r.box)
+        (r.parent.rasters if r.parent else top_rasters).append(r)
+    for t in texts:
+        t.parent = inner(sorted(roots, key=lambda c: c.area), t.box)
+        (t.parent.texts if t.parent else top_texts).append(t)
+    return top_rasters, top_texts
+
+
+def walk(nodes):
+    for c in nodes:
+        yield c
+        yield from walk(c.children)
+
+
+def origin(parent):
+    if parent is None:
+        return 0, 0
+    bw = parent.border[0] if parent.border else 0
+    return parent.box[0] + bw, parent.box[1] + bw
+
+
+def px(v):
+    return f"{v:.2f}".rstrip("0").rstrip(".") + "px"
+
+
+def font_faces(weights):
+    rules = []
+    for w in sorted(set(weights)):
+        data = base64.b64encode((FONTS / f"IESans-{w}.woff2").read_bytes()).decode()
+        rules.append('@font-face{font-family:"IESans";font-style:normal;'
+                     f'font-weight:{w};src:url(data:font/woff2;base64,{data}) format("woff2");}}')
+    return "\n".join(rules)
+
+
+def container_html(c, depth):
+    ox, oy = origin(c.parent)
+    x0, y0, x1, y1 = c.box
+    style = [f"left:{px(x0 - ox)}", f"top:{px(y0 - oy)}",
+             f"width:{px(x1 - x0)}", f"height:{px(y1 - y0)}", f"background:{c.fill.css()}"]
+    radius = radius_css(c.radius)
+    if radius:
+        style.append(f"border-radius:{radius}")
+    if c.border:
+        style.append(f"border:{c.border[0]}px solid {rgb(c.border[1])}")
+    if c.shadow:
+        style.append(f"box-shadow:{c.shadow.css()}")
+    pad = "  " * depth
+    body = children_html(c.rasters, c.children, c.texts, depth + 1)
+    return f'{pad}<div class="c" style="{";".join(style)}">\n{body}{pad}</div>\n'
+
+
+def raster_html(r, depth):
+    ox, oy = origin(r.parent)
+    x0, y0, x1, y1 = r.box
+    return ("  " * depth + f'<img class="r" alt="" src="{r.data_uri()}" style="left:{px(x0 - ox)};'
+            f'top:{px(y0 - oy)};width:{px(x1 - x0)};height:{px(y1 - y0)}">\n')
+
+
+def text_html(t, depth):
+    ox, oy = origin(t.parent)
+    style = [f"left:{px(t.x - ox)}", f"top:{px(round(t.baseline) - t.ascent - oy)}",
+             f"font:{t.weight} {px(t.size)}/normal IESans,sans-serif"]
+    if abs(t.letter) >= 0.01:
+        style.append(f"letter-spacing:{px(t.letter)}")
+    if abs(t.word) >= 0.01:
+        style.append(f"word-spacing:{px(t.word)}")
+    base = t.runs[0][1]
+    style.append(f"color:{rgb(base)}")
+    parts = []
+    for i, (text, color) in enumerate(t.runs):
+        sep = " " if i else ""
+        if color == base:
+            parts.append(sep + escape(text))
+        else:
+            parts.append(f'{sep}<span style="color:{rgb(color)}">{escape(text)}</span>')
+    return "  " * depth + f'<{t.tag} class="t" style="{";".join(style)}">{"".join(parts)}</{t.tag}>\n'
+
+
+def children_html(rasters, containers, texts, depth):
+    out = [raster_html(r, depth) for r in rasters]
+    out += [container_html(c, depth) for c in sorted(containers, key=lambda c: -c.area)]
+    out += [text_html(t, depth) for t in sorted(texts, key=lambda t: (t.box[1], t.box[0]))]
+    return "".join(out)
+
+
+def document(background, roots, rasters, texts, title="Generated page", weights=None):
+    top_rasters, top_texts = attach(roots, rasters, texts)
+    weights = weights or sorted({t.weight for t in texts}) or [400]
+    css = f"""{font_faces(weights)}
+html,body{{margin:0;padding:0}}
+body{{position:relative;width:1536px;height:864px;overflow:hidden;background:{background};
+font-family:IESans,sans-serif}}
+.c{{position:absolute;box-sizing:border-box}}
+.r{{position:absolute;display:block}}
+.t{{position:absolute;margin:0;white-space:pre;z-index:1}}"""
+    body = children_html(top_rasters, roots, top_texts, 1)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1536">
+<meta name="generator" content="Image-Engine generator">
+<title>{escape(title)}</title>
+<style>
+{css}
+</style>
+</head>
+<body>
+{body}</body>
+</html>
+"""

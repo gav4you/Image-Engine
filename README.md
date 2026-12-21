@@ -12,6 +12,10 @@ It also checks whether decoded color and transparency survive a PNG round trip.
 
 The [card optimizer](visual/automatic.md) uses the archived renders and the reference image to generate and test new CSS. It produces a separate `-auto.html` for each successful dashboard along with the rules, trial history and a per-card report. The earlier `-preview.html` files remain available for comparison.
 
+## Image-to-website generator
+
+The [generator](generator/README.md) builds a self-contained HTML page straight from a reference image. Surfaces become CSS boxes and text stays live text in embedded fonts. Only photos, avatars and icons are cropped as images. On the four references it scores 6.5–7.9 MAE. The hand-made Student v25 and Teacher Go v05 score 19.5 and 26.2. Rabbi and Staff are built only as labelled engine test artifacts. The **Image-to-website generator** check uploads the pages as the `generator-results` artifact.
+
 ## Inspect a run
 
 Open **DorShav visual tests** under the pull request checks. The summary shows all 30 scores. Download the **visual-results** artifact within 14 days to inspect the screenshots and JSON records. Each passing candidate produces a standalone HTML preview. Open it locally, then use **Mobile view** to switch out of the scaled desktop reference layout. The dashboards use fictional examples and have no live accounts.

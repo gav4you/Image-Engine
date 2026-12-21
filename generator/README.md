@@ -1,0 +1,199 @@
+# Image-to-website generator
+
+This folder holds an R&D generator that turns a picture of a website (the
+ChatGPT-made DorShav dashboards in `fixtures/source-of-truth/`) into one
+self-contained HTML page. Text and controls are real DOM: text is live text
+in embedded fonts and surfaces are CSS boxes. Only pictorial regions, such as
+photos, avatars and icons, are cropped from the picture as images. The
+reference images are only read.
+
+Status: **built, static-validated (unit tests) and browser-rendered.** Not
+owner-reviewed, owner-approved or production-authorized. The output is a
+pixel-faithful static page at 1536×864, not a responsive layout.
+
+## Run it
+
+You need Python 3.12 or later, Chrome or Chromium, and Tesseract 5
+(`apt-get install tesseract-ocr`). Run from the repository root.
+
+```sh
+python -m pip install -r generator/requirements.txt
+python -m unittest discover -s generator -v
+python generator/run_all.py                    # all four references + prototypes
+python generator/build.py DESIGN.webp --out DIR [--title TEXT] [--holdout]
+python generator/evaluate.py PAGE.html REFERENCE.webp [--ocr]
+```
+
+`run_all.py` writes one folder per design to `visual-results/generator/`.
+Each folder holds `index.html`, `render.png`, `plate.png` (text removed),
+`containers.png` (boxes only), `diff.png` and `report.json`. The run also
+writes `summary.md` and `summary.json` and screenshots of the two prototypes.
+It fails if a generated page misses its regression limits: MAE ≤ 10, text
+recall ≥ 75% and raster coverage ≤ 40%. The limits leave room for browser
+and font differences between machines. The **Image-to-website generator**
+workflow runs the tests and `run_all.py` on every pull request. It uploads the
+folder as the `generator-results` artifact, kept for 14 days.
+
+Rabbi and Staff are held out. They are built only as **engine test
+artifacts**, to measure the generator on designs it was not tuned on. Those
+pages say so in their title and description and carry `noindex`. They are not
+role builds.
+
+## How it works
+
+The generator works by analysis by synthesis. Every estimate is checked by
+drawing it in the same headless Chrome that scores the page.
+
+1. **Read text** (`ocr.py`). Tesseract runs on the picture at 2× scale in
+   grey and in inverted grey. Adaptive-Otsu and Sauvola passes add only
+   confident words of four letters or more. Each word's glyph mask, ink box,
+   ink colour and background colour are measured from pixels.
+2. **Verify words** (`textfit.py`). Each word is drawn with canvas
+   `fillText` and correlated with the design's own glyph coverage. Icons read
+   as text ("eee" from a dot grid, "B" from a notes icon, "afl]" from a bar
+   chart) fail the check and stay in the picture.
+3. **Remove text** (`segment.py`). Verified glyphs are inpainted (Telea),
+   leaving the *plate*.
+4. **Find containers.** An edge map splits the plate into flat components.
+   Each component's fill is fitted as a solid colour, a two-stop linear
+   gradient or, for strips, a multi-stop gradient from a median colour
+   profile. Shapes are fitted as rounded rectangles with per-corner radii;
+   clean shapes keep their full bounds, so circles stay circles. Box edges
+   snap to where the median edge profile changes, and a one-pixel ring
+   becomes a border. A `box-shadow` is fitted with an erf model when the
+   surround allows. Headers and sidebars grow along their own colour, follow
+   soft gradients and jump to the frame edge past avatars. Smaller pieces of
+   the same surface join the strip. Containers nest by containment.
+5. **Find images.** The containers are rendered and the residual against
+   the plate marks pictorial regions. Inside containers only textured residue
+   counts. Regions merge only when the union adds little empty area, then
+   reach across the edge band to the nearest container edge. Each region is a
+   lossless WebP crop of the plate.
+6. **Fit text.** Canvas metrics at 100px give size, letter spacing, word
+   spacing, pen position and baseline analytically. Size and baseline are
+   character-weighted medians over words, so an icon read as "Q" cannot
+   inflate a line. The weight is chosen by stroke density. Whole-page renders
+   then refine all lines at once: weight, ±1px offsets, ±4% size, letter
+   spacing and half-pixel moves.
+7. **Write the page** (`emit.py`). Every element is absolutely positioned
+   inside its innermost container, so the DOM nests like the design. Text
+   paints above images and boxes.
+
+Fonts are Lato 2.015 subsets renamed **IESans**, because Lato has a Reserved
+Font Name under the OFL. `fonts/build_fonts.py` rebuilds them from the system
+Lato. See `fonts/OFL.txt` for the licence. Embedded fonts keep scores
+reproducible: with system fonts the same page drifted by up to 1.28 MAE.
+
+## Scoring contract
+
+Scores use the same capture contract as `visual/run.py`:
+
+- headless Chrome at a 1536×864 viewport, device scale factor 1, en-US, UTC
+- reduced motion, service workers blocked, every network request aborted
+- `--disable-gpu --force-color-profile=srgb`
+- capture after fonts, decoded images and two animation frames
+- each evaluation in a fresh browser context
+
+The last rule matters. The two prototypes declare the same font family with
+different files. In a reused context the Teacher prototype scored 26.608
+instead of 26.225.
+
+- **MAE:** mean absolute RGB error (0–255) against the reference.
+- **Raster coverage:** share of the frame whose topmost painted layer is an
+  image (`img`, canvas, video or `url()` background). It is sampled with
+  `elementsFromPoint` on a 4px grid, so any page can be scored this way.
+- **Text recall:** share of the reference's OCR words that the render's OCR
+  finds with the same text at an overlapping place (IoU ≥ 0.3). It always
+  uses the two-pass OCR it was defined with.
+
+## Results
+
+Measured 2026-12-21 in headless Chrome for Testing 158.0.8127.88. Other
+tools: Playwright 1.55.0, Tesseract 5.3.4, Python 3.13, viewport 1536×864 at
+1×. The source is this branch on top of `test/image-roundtrip` at 91ed03c.
+The references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
+
+| Page | Kind | MAE | Raster coverage | Text recall | DOM text chars |
+|---|---|---|---|---|---|
+| Student `21320(7).webp` | generated | **7.212** | 29.5% | **90.2%** | 945 |
+| Teacher `21325(7).webp` | generated | **7.921** | 29.8% | **92.6%** | 1186 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **6.475** | 32.4% | **91.7%** | 878 |
+| Staff `21327(1).webp` | engine test artifact (holdout) | **7.610** | 31.6% | **86.0%** | 1310 |
+| Student v25 | hand-made prototype | 19.535 | 7.3% | 48.4% | 1081 |
+| Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.6% | 1284 |
+
+The `visual/` optimiser's best CSS refinements of the prototypes score
+15.99 (Student) and 20.14 (Teacher). On the two roles with prototypes, the
+generated pages have 2.7 to 3.3 times lower MAE and two to three times the
+text recall. The holdouts score in the same range as Student and Teacher, so the
+method is not fitted to the two tuned pages.
+
+The cost is raster coverage. About 30% of each generated frame is image,
+against 7% and 23% for the prototypes. The hero photograph alone is about
+25% of the frame. The rest is course thumbnails, avatars and icons.
+
+A page builds in 20–25 s: OCR 2.5 s, segmentation 3 s, images 0.5 s, text
+fitting 11–13 s and evaluation 4–5 s. Each page is about 0.9 MB because the
+images are lossless and the fonts are embedded. A page has 27–43 containers,
+78–131 images and 74–119 text elements.
+
+### What changed the score during this R&D (Student)
+
+| Step | MAE | Raster |
+|---|---|---|
+| Earlier iterations: containers and text, then images from the residual, owner-aware grouping, page colour by truncated L1, edge band | 14.72 → 7.513 | 32.6% |
+| Smooth residue inside a container no longer glues an icon to the whole card | 7.535 | 32.5% |
+| Header grown as a multi-stop gradient to the frame edge (first version: white gap above the hero, search box without its ring) | 8.290 | 28.3% |
+| Duplicate strips removed, larger surfaces block growth, images reach container edges, edge snapping with circle-aware shape fit | 7.218 | 29.5% |
+| Icon-like tokens rejected ("eee", lone letters, "\|", unbalanced brackets) | 7.212 | 29.5% |
+
+Tried and removed:
+
+- **Photo-block detection** before the residual. It either swallowed cards
+  (80% raster) or missed photo edges (MAE 14).
+- **Owner rules on page-level fragments.** They broke the hero into
+  pieces (MAE 13.4).
+- **Accepting every word from the adaptive OCR passes.** They read digits
+  and fragments from icons and photo texture. MAE improved slightly on
+  Student but got worse on both holdouts.
+
+## Known failures
+
+- **Icons read as text survive** when the reading is a real word or
+  correlates well. Staff's bar-chart icon becomes the text "all" and
+  Teacher's question icon becomes "ol". The search shortcut "⌘K" is read as
+  "38K" or "36K" on Student, Teacher and Staff.
+- **Mixed-weight lines get one weight.** "**Learn:** Module 3, Lesson 2" is
+  drawn in a single weight, so the line is too wide and its two parts
+  overlap. The same happens in other "label: value" rows.
+- **Small light-grey text is dropped** when its synthesis correlation is
+  low, for example Teacher's "2h", "4h", "6h", "18" and "AM". It stays in
+  the picture (a raster) instead of becoming text.
+- **The lettering is approximate.** The pictures have no real font. IESans
+  (Lato) matches the widths, but glyph shapes and spacing differ, so
+  letter-level error remains in every line.
+- **Soft shadows are rarely fitted.** Most cards get none, and the halo is
+  left as page colour or picked up by a nearby image.
+- **Icons are images**, not SVG or an icon font, and photos are lossless
+  crops, so pages are large (~0.9 MB).
+- **The layout is fixed.** Absolute positions at 1536×864 reproduce the
+  picture, not a responsive site. Turning the container tree into flex/grid
+  layout is the next step.
+- **The Rabbi seventh tile reads "My Learning".** The owner's manual says
+  "Beis Midrash". The generator follows the picture, and the holdout page is
+  not a role build.
+
+## Files
+
+| File | Role |
+|---|---|
+| `build.py` | pipeline and CLI for one or more designs |
+| `run_all.py` | all references, prototype scores, summary, regression limits |
+| `ocr.py` | Tesseract passes, plausibility filter, glyph measurement, line grouping |
+| `segment.py` | plate, components, fills, shapes, snapping, growth, shadows, image regions |
+| `textfit.py` | canvas metrics, word verification, analytic text fit, render refinement |
+| `emit.py` | nested absolutely positioned HTML with embedded fonts and images |
+| `render.py` | headless Chrome under the capture contract |
+| `evaluate.py` | MAE, raster coverage, text recall |
+| `test_generator.py` | synthetic-image unit tests and a render → rebuild round trip |
+| `fonts/` | IESans WOFF2 subsets (OFL 1.1) and the script that builds them |
