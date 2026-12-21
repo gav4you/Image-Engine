@@ -162,6 +162,35 @@ class TextTests(unittest.TestCase):
         self.assertAlmostEqual(fit["size"], 20.0, delta=0.5)
         self.assertAlmostEqual(fit["baseline"], 16 + 0.7 * 20, delta=0.5)
 
+    @staticmethod
+    def bars(centres, width, w=200, h=24):
+        """Anti-aliased vertical strokes covering [c - width/2, c + width/2)."""
+        x = np.arange(w)[None, :] + 0.0
+        a = np.zeros((h, w))
+        for c in centres:
+            a += np.clip(np.minimum(x + 1, c + width / 2) - np.maximum(x, c - width / 2), 0, 1)
+        a[:4] = a[-4:] = 0
+        return np.clip(a, 0, 1)
+
+    def test_smoothed_error_sees_weight_when_strokes_drift(self):
+        # The design has 4px strokes. The candidate strokes drift 1px left
+        # and right, as letters of a different font do. Raw error scores the
+        # right width and a too-thin one the same, so the choice between them
+        # is arbitrary; after smoothing the right width is clearly closer.
+        plate = np.full((24, 200, 3), 255, np.uint8)
+        ink = (20, 30, 60)
+        centres = np.arange(12, 190, 16.0)
+        drift = np.where(np.arange(len(centres)) % 2, 1.0, -1.0)
+        a = self.bars(centres, 4.0)[..., None]
+        source = (plate * (1 - a) + np.array(ink) * a).round().astype(np.uint8)
+        box = (0, 0, 200, 24)
+        right, thin = self.bars(centres + drift, 4.0), self.bars(centres + drift, 2.4)
+        raw = [textfit.composite_error(c, source, plate, box, [ink]) for c in (right, thin)]
+        smooth = [textfit.composite_error(c, source, plate, box, [ink], blur=textfit.BLUR)
+                  for c in (right, thin)]
+        self.assertAlmostEqual(raw[0], raw[1], delta=0.1)
+        self.assertLess(smooth[0], smooth[1] - 2)
+
     def test_wordlike(self):
         self.assertTrue(textfit.wordlike("Assignments"))
         self.assertTrue(textfit.wordlike("12:30"))

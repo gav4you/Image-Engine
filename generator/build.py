@@ -98,7 +98,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         timings["rasters"] = time.time() - t0 - sum(timings.values())
 
         browser.load(textfit.font_page())
-        texts = textfit.fit_lines(browser, metrics, source, lines)
+        texts = textfit.fit_lines(browser, metrics, source, lines, plate=plate)
         page_title = title or Path(path).stem
         if holdout:
             page_title = f"{page_title} (engine test artifact)"

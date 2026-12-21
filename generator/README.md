@@ -72,9 +72,11 @@ drawing it in the same headless Chrome that scores the page.
 6. **Fit text.** Canvas metrics at 100px give size, letter spacing, word
    spacing, pen position and baseline analytically. Size and baseline are
    character-weighted medians over words, so an icon read as "Q" cannot
-   inflate a line. The weight is chosen by stroke density. Whole-page renders
-   then refine all lines at once: weight, ±1px offsets, ±4% size, letter
-   spacing and half-pixel moves.
+   inflate a line. Each weight is drawn over the text-free plate in the
+   line's colours and compared with the design after a 2px Gaussian blur.
+   The closest weight wins, and a lighter one within 3% of it is preferred.
+   Whole-page renders then refine all lines at once: ±1px offsets, ±4% size,
+   letter spacing and half-pixel moves.
 7. **Write the page** (`emit.py`). Every element is absolutely positioned
    inside its innermost container, so the DOM nests like the design. Text
    paints above images and boxes.
@@ -115,15 +117,16 @@ The references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 
 | Page | Kind | MAE | Raster coverage | Text recall | DOM text chars |
 |---|---|---|---|---|---|
-| Student `21320(7).webp` | generated | **7.212** | 29.5% | **90.2%** | 945 |
-| Teacher `21325(7).webp` | generated | **7.921** | 29.8% | **92.6%** | 1186 |
-| Rabbi `21326(1).webp` | engine test artifact (holdout) | **6.475** | 32.4% | **91.7%** | 878 |
-| Staff `21327(1).webp` | engine test artifact (holdout) | **7.610** | 31.6% | **86.0%** | 1310 |
+| Student `21320(7).webp` | generated | **6.717** | 29.5% | **88.7%** | 945 |
+| Teacher `21325(7).webp` | generated | **7.472** | 29.8% | **92.2%** | 1186 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **6.038** | 32.4% | **92.4%** | 878 |
+| Staff `21327(1).webp` | engine test artifact (holdout) | **7.114** | 31.6% | **85.5%** | 1310 |
 | Student v25 | hand-made prototype | 19.535 | 7.3% | 48.4% | 1081 |
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.6% | 1284 |
 
-The CI run on the hosted ubuntu-24.04 runner used the same Chrome build,
-Tesseract and Python packages, with Python 3.12. It measured:
+The CI run on the hosted ubuntu-24.04 runner uses the same Chrome build,
+Tesseract and Python packages, with Python 3.12. Before the weight change
+(67e386c) it measured:
 
 - generated pages: Student 7.424, Teacher 8.074, Rabbi 6.626 and Staff 7.870
   MAE, with text recall from 81% to 90%
@@ -138,16 +141,17 @@ refinement variant wins. The regression limits allow for this.
 
 The `visual/` optimiser's best CSS refinements of the prototypes score
 15.99 (Student) and 20.14 (Teacher). On the two roles with prototypes, the
-generated pages have 2.7 to 3.3 times lower MAE and two to three times the
-text recall. The holdouts score in the same range as Student and Teacher, so the
-method is not fitted to the two tuned pages.
+generated pages have 2.9 to 3.5 times lower MAE and 1.8 to 2.8 times the
+text recall. The holdouts score in the same range as Student and Teacher.
+Up to the weight step described below, the method was tuned on those two
+pages only.
 
 The cost is raster coverage. About 30% of each generated frame is image,
 against 7% and 23% for the prototypes. The hero photograph alone is about
 25% of the frame. The rest is course thumbnails, avatars and icons.
 
-A page builds in 20–25 s: OCR 2.5 s, segmentation 3 s, images 0.5 s, text
-fitting 11–13 s and evaluation 4–5 s. Each page is about 0.9 MB because the
+A page builds in 21–25 s: OCR 3 s, segmentation 3 s, images 0.5 s, text
+fitting 10–12 s and evaluation 4–6 s. Each page is about 0.9 MB because the
 images are lossless and the fonts are embedded. A page has 27–43 containers,
 78–131 images and 74–119 text elements.
 
@@ -160,6 +164,19 @@ images are lossless and the fonts are embedded. A page has 27–43 containers,
 | Header grown as a multi-stop gradient to the frame edge (first version: white gap above the hero, search box without its ring) | 8.290 | 28.3% |
 | Duplicate strips removed, larger surfaces block growth, images reach container edges, edge snapping with circle-aware shape fit | 7.218 | 29.5% |
 | Icon-like tokens rejected ("eee", lone letters, "\|", unbalanced brackets) | 7.212 | 29.5% |
+| Weight chosen by blurred error over the plate, lighter on a near-tie; the render refinement no longer changes weight | 6.717 | 29.5% |
+
+The last step lowered MAE on all four pages: Teacher 7.921 → 7.472, Rabbi
+6.475 → 6.038 and Staff 7.610 → 7.114. Text recall moved between −1.5 and
++0.7 points per page. Most heading weights are now visibly closer to the
+picture: "Good Morning, Daniel" was 500 and is now 900, and "Continue your
+Torah journey" was 700 and is now 400. The step is not a clean holdout
+result. Its failure was first seen on Rabbi headings, and the variants
+(blur 1px, 2px or 0.1em, tolerance 0%, 3% or 6%, with and without weight
+refinement) were scored on all four pages. All of them gave a mean MAE
+between 6.825 and 6.860. The 2px blur comes from that diagnosis. Dropping
+the weight steps and the 3% tolerance are what Student and Teacher favour
+on text recall.
 
 Tried and removed:
 
@@ -167,6 +184,15 @@ Tried and removed:
   (80% raster) or missed photo edges (MAE 14).
 - **Owner rules on page-level fragments.** They broke the hero into
   pieces (MAE 13.4).
+- **Choosing the weight by unblurred error.** It lowered MAE as much
+  (Student 6.721) but favoured thin weights. The pictures' letters never
+  line up exactly with IESans, and a thin stroke that misses costs less
+  than a correct one that misses. Bold headings such as Rabbi's "My
+  Personal Learning" came out at 400, and Student's text recall fell to
+  86.6%.
+- **Weight steps in the render refinement.** Page error has the same bias.
+  Once weights came from the blurred fit, the steps no longer helped: the
+  four pages' mean MAE was 6.835 with them and 6.825 without.
 - **Accepting every word from the adaptive OCR passes.** They read digits
   and fragments from icons and photo texture. MAE improved slightly on
   Student but got worse on both holdouts.
@@ -185,7 +211,14 @@ Tried and removed:
   the picture (a raster) instead of becoming text.
 - **The lettering is approximate.** The pictures have no real font. IESans
   (Lato) matches the widths, but glyph shapes and spacing differ, so
-  letter-level error remains in every line.
+  letter-level error remains in every line. Its lowercase is also smaller
+  than the pictures' at the same overall height, so bold headings need
+  IESans Black (900) to carry the same ink.
+- **Heavy headings can have touching letters.** IESans Bold and Black are
+  wider than the pictures' bold lettering, so the fit tightens letter
+  spacing, down to its limit of −0.12em, and some letters touch. OCR then misses a few
+  headings whose weight is right, such as Rabbi's "Upcoming Appointments"
+  and Teacher's "Feedback".
 - **Soft shadows are rarely fitted.** Most cards get none, and the halo is
   left as page colour or picked up by a nearby image.
 - **Icons are images**, not SVG or an icon font, and photos are lossless

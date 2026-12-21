@@ -7,14 +7,17 @@
    parameters and correlated with the design's own glyph coverage. Icons that
    Tesseract misread as words ("SS", "ey", "000") do not correlate and are
    dropped, so they stay in the image instead of becoming fake text.
-3. The weight of each line is the one whose drawn coverage best matches the
-   design's stroke density.
-4. Render refinement: whole-page renders try small offsets for every line at
-   once and each line keeps the variant with the lowest local error.
+3. Weight: every weight is drawn over the text-free plate in the line's
+   colours, and the one closest to the design after a 2px blur wins, a
+   lighter one on a near-tie.
+4. Render refinement: whole-page renders try small offsets, sizes and
+   spacings for every line at once and each line keeps the variant with the
+   lowest local error.
 """
 import base64
 import re
 
+import cv2
 import numpy as np
 
 from emit import Text, font_faces
@@ -165,13 +168,46 @@ def correlation(a, b):
     return float((a * b).sum() / d) if d > 1e-9 else 0.0
 
 
-def score(browser, metrics, source, groups, weight, pad=3):
-    """Fit and draw each (words, ink, bg, colour) group; return fits and scores."""
+BLUR = 2.0              # px; Gaussian sigma when comparing drawn and designed ink
+WEIGHT_TOLERANCE = 0.03  # a lighter weight within 3% of the lowest error wins
+
+
+def composite_error(alpha, source, plate, box, colours, blur=0.0):
+    """Pixel error of drawing alpha over the text-free plate in the best run colour.
+
+    With blur, both sides are smoothed first. The references are generated
+    images whose letterforms only approximate any font, so strokes never line
+    up exactly; unsmoothed error then rewards the thinnest weight, because a
+    thin stroke that misses costs less than a correct one that misses. Smoothed
+    error compares how much ink sits where, which is what weight decides.
+    """
+    x0, y0, x1, y1 = box
+    src = source[y0:y1, x0:x1].astype(np.float32)
+    under = plate[y0:y1, x0:x1].astype(np.float32)
+    a = alpha[..., None].astype(np.float32)
+    if blur:
+        src = cv2.GaussianBlur(src, (0, 0), blur)
+    best = None
+    for c in colours:
+        pred = under * (1 - a) + np.array(c, np.float32) * a
+        if blur:
+            pred = cv2.GaussianBlur(pred, (0, 0), blur)
+        err = np.abs(pred - src).mean(axis=2)
+        best = err if best is None else np.minimum(best, err)
+    return float(best.mean())
+
+
+def score(browser, metrics, source, groups, weight, pad=3, plate=None):
+    """Fit and draw each (words, ink, bg, colour[, colours]) group at one weight.
+
+    Returns the fits and, per group, (correlation with the design's glyph
+    coverage, smoothed composite error over the plate, or None without one).
+    """
     h, w = source.shape[:2]
     pairs = [(" ".join(x.text for x in g[0]), weight) for g in groups]
     ms = metrics.get(pairs)
     fits, jobs, boxes = [], [], []
-    for (words, ink, bg, color), m in zip(groups, ms):
+    for (words, ink, bg, color, *_), m in zip(groups, ms):
         fit = solve(m, words, ink, metrics, weight)
         x0, y0 = max(0, ink[0] - pad), max(0, ink[1] - pad)
         x1, y1 = min(w, ink[2] + pad), min(h, ink[3] + pad)
@@ -181,9 +217,12 @@ def score(browser, metrics, source, groups, weight, pad=3):
                      fit["word"], fit["x"] - x0, fit["baseline"] - y0, x1 - x0, y1 - y0])
     drawn = draw(browser, jobs)
     scores = []
-    for (words, ink, bg, color), box, alpha in zip(groups, boxes, drawn):
-        cov = coverage(source, box, bg, color)
-        scores.append((correlation(alpha, cov), float(alpha.mean()), float(cov.mean())))
+    for (words, ink, bg, color, *rest), box, alpha in zip(groups, boxes, drawn):
+        error = None
+        if plate is not None:
+            error = composite_error(alpha, source, plate, box, rest[0] if rest else [color],
+                                    blur=BLUR)
+        scores.append((correlation(alpha, coverage(source, box, bg, color)), error))
     return fits, scores
 
 
@@ -211,7 +250,7 @@ def verify_words(browser, metrics, source, words, strong=0.45, weak=0.15):
     groups = [([w], w.ink, w.background, w.color) for w in words]
     _, scores = score(browser, metrics, source, groups, 700)
     kept, dropped = [], []
-    for w, (corr, _, _) in zip(words, scores):
+    for w, (corr, _) in zip(words, scores):
         w.match = corr
         floor = 0.3 if len(w.text) <= 2 and not w.text.isdigit() else weak
         ok = corr >= strong or (corr >= floor and wordlike(w.text))
@@ -229,26 +268,29 @@ def verify_words(browser, metrics, source, words, strong=0.45, weak=0.15):
     return kept, dropped
 
 
-def fit_lines(browser, metrics, source, lines):
-    """Choose the weight per line and return positioned Text elements."""
+def fit_lines(browser, metrics, source, lines, plate):
+    """Choose the weight per line and return positioned Text elements.
+
+    Every weight is fitted analytically, drawn over the text-free plate in the
+    line's colours and compared with the design after smoothing (see
+    composite_error). The lowest error wins, but a lighter weight within
+    WEIGHT_TOLERANCE of it is preferred: IESans grows wider with weight, so a
+    heavier near-tie needs tighter spacing to fit the same width and its
+    letters start to touch.
+    """
     groups = []
     for line in lines:
         bg = tuple(np.median([w.background for w in line.words], axis=0))
         color = max((w.color for w in line.words),
                     key=lambda c: np.abs(np.array(c) - np.array(bg)).max())
-        groups.append((line.words, line.ink, bg, color))
-    results = {w: score(browser, metrics, source, groups, w) for w in WEIGHTS}
+        colours = list({tuple(c) for _, c in line.runs} | {tuple(color)})
+        groups.append((line.words, line.ink, bg, color, colours))
+    results = {w: score(browser, metrics, source, groups, w, plate=plate) for w in WEIGHTS}
     texts = []
     for i, line in enumerate(lines):
-        corr_best = max(results[w][1][i][0] for w in WEIGHTS)
-        best, best_err = None, None
-        for w in WEIGHTS:
-            corr, dens_r, dens_o = results[w][1][i]
-            if corr < corr_best - 0.06:
-                continue
-            err = abs(dens_r - dens_o) / max(dens_o, 1e-3)
-            if best is None or err < best_err:
-                best, best_err = w, err
+        errors = {w: results[w][1][i][1] for w in WEIGHTS}
+        low = min(errors.values())
+        best = min(w for w in WEIGHTS if errors[w] <= low * (1 + WEIGHT_TOLERANCE))
         fit = results[best][0][i]
         texts.append(Text(runs=list(line.runs), x=fit["x"], baseline=fit["baseline"],
                           weight=best, size=fit["size"], letter=fit["letter"],
@@ -274,28 +316,30 @@ def local_errors(render, source, texts, pad=2):
 
 
 def refine(browser, make_html, source, texts, metrics):
-    """Per-line local search over position, size and spacing, all lines at once."""
+    """Per-line local search over position, size and spacing, all lines at once.
+
+    Weight is not searched here. Unsmoothed page error favours the lightest
+    weight wherever strokes do not line up (see composite_error), so the
+    weights stay as fit_lines chose them.
+    """
+    def geometry(t):
+        return dict(x=t.x, baseline=t.baseline, size=t.size, letter=t.letter, ascent=t.ascent)
+
+    def restore(t, g):
+        for k, val in g.items():
+            setattr(t, k, val)
+
     def apply(t, v):
-        dx, dy, scale, dl = v[:4]
-        dw = v[4] if len(v) > 4 else 0
+        dx, dy, scale, dl = v
         t.x += dx
         t.baseline += dy
-        if dw:
-            t.weight = int(min(900, max(400, t.weight + dw)))
         if scale != 1:
             t.size *= scale
-        if scale != 1 or dw:
             t.ascent = round(metrics(t.text, t.weight)[5] * t.size / 100)
         t.letter += dl
 
-    def undo(t, v):
-        dx, dy, scale, dl = v[:4]
-        dw = v[4] if len(v) > 4 else 0
-        apply(t, (-dx, -dy, 1 / scale, -dl, -dw))
-
     base = local_errors(browser.render(make_html(texts)), source, texts)
     rounds = [
-        [(0, 0, 1, 0, dw) for dw in (-200, -100, 100, 200)],
         [(dx, dy, 1, 0) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy],
         [(0, 0, s, 0) for s in (0.96, 0.98, 1.02, 1.04)] + [(0, 0, 1, d) for d in (-0.3, 0.3)],
         [(dx, 0, 1, 0) for dx in (-0.5, 0.5)],
@@ -305,11 +349,12 @@ def refine(browser, make_html, source, texts, metrics):
         best = base.copy()
         choice = [None] * len(texts)
         for v in variants:
+            kept = [geometry(t) for t in texts]
             for t in texts:
                 apply(t, v)
             errs = local_errors(browser.render(make_html(texts)), source, texts)
-            for t in texts:
-                undo(t, v)
+            for t, g in zip(texts, kept):
+                restore(t, g)
             better = errs < best - 0.05
             for i in np.nonzero(better)[0]:
                 best[i], choice[i] = errs[i], v
