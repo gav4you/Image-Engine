@@ -189,10 +189,14 @@ and about 5 ΔE00 off. Matched text area hardly separates the pages
 prototypes carry nearly the same words in roughly the same places.
 
 The CI run on the hosted ubuntu-24.04 runner uses the same Chrome build
-(158.0.8127.88), Tesseract and Python packages, with Python 3.12. Before the
+(158.0.8127.88), Tesseract and Python packages, with Python 3.12. Since the
+text rendering was pinned (b870b65), it builds the four pages byte for byte
+as here and scores them exactly as in the table above. Its prototype scores
+are 19.531 and 26.222.
+
+Before the pin, the runner drew text its own way (see below). Before the
 weight change (67e386c), after it (6030f0f) and after the word step
-(e53569e; 0c1cf1d, which only adds the benchmark, scored the same) it
-measured:
+(e53569e; 0c1cf1d and fe83401 scored the same) it measured:
 
 | Page | MAE | Text recall |
 |---|---|---|
@@ -201,17 +205,18 @@ measured:
 | Rabbi | 6.626 → 6.258 → 5.826 | 86.9% → 89.0% → 95.9% |
 | Staff | 7.870 → 7.346 → 6.808 | 81.2% → 81.6% → 85.5% |
 
-The prototypes scored 19.534 and 26.221 MAE on CI in all three runs.
+The prototypes scored 19.534 and 26.221 MAE on CI in those runs.
 
 Each machine reproduces its own numbers exactly. Until the text rendering
 was pinned (see the scoring contract), the runner drew text with subpixel
 antialiasing and slight hinting, so it built slightly different pages:
 Teacher's had 42 containers and 125 images on CI, and 43 and 121 here.
 Copying the runner's font settings here reproduced its pages byte for byte,
-so CPU differences played no part. With the pin, the same settings give
-the pages built here. The prototypes still differ by a few thousandths of
-MAE between the machines, because some of their text falls back to system
-fonts that differ. The regression limits leave room for such differences.
+so CPU differences played no part. With the pin, both machines build the
+same pages. The prototypes still differ by a few thousandths of MAE
+between the machines, because some of their characters, such as "✓", fall
+back to system fonts that differ. The regression limits leave room for
+such differences.
 
 The `visual/` optimiser's best CSS refinements of the prototypes score
 15.99 (Student) and 20.14 (Teacher). On the two roles with prototypes, the
