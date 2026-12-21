@@ -5,6 +5,12 @@ prototypes are scored the same way: 1536x864 viewport, device scale factor 1,
 en-US, UTC, reduced motion, service workers blocked, every network request
 aborted, sRGB colour profile, GPU off. A capture waits for fonts, decoded
 images and two animation frames.
+
+One setting is added: text is always antialiased in greyscale. Chrome
+otherwise follows the system's font configuration, and where that asks for
+subpixel (LCD) antialiasing, as on the GitHub runner, text gets coloured
+fringes. That changes the measured ink colours, which words pass
+verification and so the generated page itself.
 """
 from io import BytesIO
 from shutil import which
@@ -14,7 +20,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 SIZE = (1536, 864)
-ARGS = ["--disable-gpu", "--force-color-profile=srgb"]
+ARGS = ["--disable-gpu", "--force-color-profile=srgb", "--disable-lcd-text"]
 READY = """async () => {
     await document.fonts.ready;
     const bad = [];

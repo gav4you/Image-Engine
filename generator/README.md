@@ -110,17 +110,28 @@ reproducible: with system fonts the same page drifted by up to 1.28 MAE.
 
 ## Scoring contract
 
-Scores use the same capture contract as `visual/run.py`:
+Scores use the capture contract of `visual/run.py`, with text always drawn
+in greyscale:
 
 - headless Chrome at a 1536×864 viewport, device scale factor 1, en-US, UTC
 - reduced motion, service workers blocked, every network request aborted
-- `--disable-gpu --force-color-profile=srgb`
+- `--disable-gpu --force-color-profile=srgb`, plus `--disable-lcd-text`
 - capture after fonts, decoded images and two animation frames
 - each evaluation in a fresh browser context
 
 The last rule matters. The two prototypes declare the same font family with
 different files. In a reused context the Teacher prototype scored 26.608
 instead of 26.225.
+
+Greyscale text matters too. Chrome follows the system's font configuration,
+and on the GitHub runner it drew the generated pages' text with subpixel
+(LCD) antialiasing: orange and blue fringes there, grey edges here. The
+fringes raised the text colour score from about 2 to about 8
+ΔE00. Here, with fontconfig set to RGB subpixel order, the same happened
+(7.2–8.0) and every built page changed, because the build also draws text
+in the browser. With `--disable-lcd-text` that setting changes nothing: the
+pages are byte-identical and score the same. The prototypes' text was drawn
+in greyscale on both machines.
 
 - **MAE:** mean absolute RGB error (0–255) against the reference.
 - **Raster coverage:** share of the frame whose topmost painted layer is an
