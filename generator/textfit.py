@@ -147,7 +147,7 @@ def solve(m, words, ink, metrics, weight):
     word = float(np.clip(word, -0.3 * size, 1.5 * size))
     return dict(size=size, letter=letter, word=word,
                 x=x0 + L * size / 100, baseline=baseline,
-                ascent=round(m[5] * size / 100))
+                ascent=round(m[5] * size / 100), em_ascent=m[5] / 100)
 
 
 def draw(browser, jobs):
@@ -295,7 +295,7 @@ def fit_lines(browser, metrics, source, lines, plate):
         texts.append(Text(runs=list(line.runs), x=fit["x"], baseline=fit["baseline"],
                           weight=best, size=fit["size"], letter=fit["letter"],
                           word=fit["word"], ascent=fit["ascent"], box=line.ink,
-                          words=line.words,
+                          words=line.words, em_ascent=fit["em_ascent"],
                           spans=word_spans(line.words, fit, best, metrics)))
     if texts:
         top = max(texts, key=lambda t: t.size)
@@ -381,3 +381,136 @@ def refine(browser, make_html, source, texts, metrics):
         base = local_errors(browser.render(make_html(texts)), source, texts)
         history.append(float(base.mean()))
     return texts, history
+
+
+NUDGE_DX = tuple(np.round(np.arange(-1.5, 1.5001, 0.125), 3))  # Chrome places text in x by 1/8 px or finer
+NUDGE_DY = (-1, 0, 1)          # and snaps it to whole pixels in y, even under transforms
+NUDGE_SCALE = (0.97, 0.98, 0.99, 1.01, 1.02, 1.03)
+NUDGE_LIMITS = (2.0, 2, 0.05)  # most |dx| px, |dy| px and |scale - 1| a word may collect
+NUDGE_PAD = 4                  # px around a word's design ink box searched for its glyphs
+NUDGE_GAIN = 0.01              # least relative error drop for a proposal
+HIDE_TEXT = ".t,.t *{color:transparent!important}"
+HIDE_EVEN = ".w:nth-child(even){color:transparent!important}"   # leaves words 1, 3, 5...
+HIDE_ODD = ".w:nth-child(odd){color:transparent!important}"     # leaves words 2, 4, 6...
+
+
+def with_css(html, css):
+    return html.replace("</head>", f"<style>{css}</style>\n</head>", 1)
+
+
+def warp(a, dx, dy, scale, cx, cy):
+    """Move a glyph alpha map by (dx, dy), scaled about (cx, cy)."""
+    m = np.float32([[scale, 0, dx + cx * (1 - scale)], [0, scale, dy + cy * (1 - scale)]])
+    out = cv2.warpAffine(a, m, (a.shape[1], a.shape[0]), flags=cv2.INTER_CUBIC,
+                         borderMode=cv2.BORDER_CONSTANT)
+    return np.clip(out, 0, 1)
+
+
+def best_nudge(alpha, under, colour, target, cx, cy):
+    """The (dx, dy, scale) whose moved glyphs best rebuild the design here.
+
+    The word's glyphs, drawn alone, are moved as an alpha map and composited
+    over the page drawn without them. Returns the error now and the best
+    move with its error.
+    """
+    colour = np.asarray(colour, np.float32)
+
+    def error(a):
+        a = a[..., None]
+        return float(np.abs(under * (1 - a) + colour * a - target).mean())
+
+    now = error(alpha)
+    best = (now, (0.0, 0, 1.0))
+    for dy in NUDGE_DY:
+        for dx in NUDGE_DX:
+            if dx or dy:
+                e = error(warp(alpha, dx, dy, 1.0, cx, cy))
+                if e < best[0]:
+                    best = (e, (float(dx), dy, 1.0))
+    _, (bx, by, _) = best
+    for scale in NUDGE_SCALE:
+        for dx in (bx - 0.125, bx, bx + 0.125):
+            e = error(warp(alpha, dx, by, scale, cx, cy))
+            if e < best[0]:
+                best = (e, (float(dx), by, scale))
+    return now, best[1], best[0]
+
+
+def nudge_words(browser, make_html, source, texts, rounds=2):
+    """Per-word analysis by synthesis: sub-pixel x, whole-pixel y and size.
+
+    The design's lettering is not a real font, so even a well fitted line
+    leaves words a fraction of a pixel off or a few percent large or small.
+    Each round renders the page three more times: without text, with only
+    the odd words of every line and with only the even ones, so each word's
+    glyphs can be cut out without its neighbours'. Every word's glyphs are
+    then moved and scaled as an alpha map over the page without them
+    (best_nudge), and the best move is proposed. All proposals are applied
+    at once and the page is rendered again; a word keeps its move only if
+    its own neighbourhood got closer to the design in that real render.
+    """
+    h, w = source.shape[:2]
+    src = source.astype(np.float32)
+    jobs = []
+    for t in texts:
+        if not t.nudges:
+            t.nudges = [(0.0, 0, 1.0)] * len(t.words)
+        colours = [c for text, c in t.runs for _ in text.split(" ")]
+        for i, (word, colour) in enumerate(zip(t.words, colours)):
+            x0, y0, x1, y1 = word.ink
+            box = (max(0, x0 - NUDGE_PAD), max(0, y0 - NUDGE_PAD),
+                   min(w, x1 + NUDGE_PAD), min(h, y1 + NUDGE_PAD))
+            if box[2] - box[0] >= 4 and box[3] - box[1] >= 4:
+                jobs.append((t, i, box, np.asarray(colour, np.float32)))
+
+    def local(frame, box):
+        x0, y0, x1, y1 = box
+        return float(np.abs(frame[y0:y1, x0:x1].astype(np.float32) - src[y0:y1, x0:x1]).mean())
+
+    def mean_local(frame):
+        return float(np.mean([local(frame, b) for _, _, b, _ in jobs])) if jobs else 0.0
+
+    full = browser.render(make_html(texts))
+    history, kept = [mean_local(full)], 0
+    for _ in range(rounds):
+        html = make_html(texts)
+        bare = browser.render(with_css(html, HIDE_TEXT)).astype(np.float32)
+        odd = browser.render(with_css(html, HIDE_EVEN)).astype(np.float32)
+        even = browser.render(with_css(html, HIDE_ODD)).astype(np.float32)
+        proposals = []
+        for t, i, box, colour in jobs:
+            x0, y0, x1, y1 = box
+            shown, under = (odd, even) if i % 2 == 0 else (even, odd)
+            back = bare[y0:y1, x0:x1]
+            span = colour - back
+            den = (span * span).sum(axis=2)
+            alpha = ((shown[y0:y1, x0:x1] - back) * span).sum(axis=2) / np.maximum(den, 1.0)
+            alpha = np.where(den >= 100, np.clip(alpha, 0, 1), 0).astype(np.float32)
+            if alpha.sum() < 1:
+                continue
+            ys, xs = np.nonzero(alpha > 0.05)
+            cx = float((xs * alpha[ys, xs]).sum() / alpha[ys, xs].sum())
+            cy = round(t.baseline) + t.nudges[i][1] - y0
+            now, move, err = best_nudge(alpha, under[y0:y1, x0:x1], colour, src[y0:y1, x0:x1],
+                                        cx, cy)
+            if err < now * (1 - NUDGE_GAIN) and move != (0.0, 0, 1.0):
+                dx0, dy0, s0 = t.nudges[i]
+                dx, dy, s = dx0 + move[0], dy0 + move[1], s0 * move[2]
+                if (abs(dx) <= NUDGE_LIMITS[0] and abs(dy) <= NUDGE_LIMITS[1]
+                        and abs(s - 1) <= NUDGE_LIMITS[2]):
+                    proposals.append((t, i, box, t.nudges[i], (dx, dy, s)))
+        if not proposals:
+            break
+        for t, i, _, _, new in proposals:
+            t.nudges[i] = new
+        after = browser.render(make_html(texts))
+        reverted = 0
+        for t, i, box, old, _ in proposals:
+            if local(after, box) < local(full, box):
+                kept += 1
+            else:
+                t.nudges[i] = old
+                reverted += 1
+        full = browser.render(make_html(texts)) if reverted else after
+        history.append(mean_local(full))
+    return texts, history, kept

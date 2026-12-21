@@ -137,7 +137,11 @@ def split_component(plate, lab, index, sl, next_label):
         return [], next_label
     sample = px if len(px) <= 20000 else px[np.random.default_rng(0).choice(len(px), 20000, replace=False)]
     crit = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 0.5)
-    _, _, centres = cv2.kmeans(sample, 2, None, crit, 3, cv2.KMEANS_PP_CENTERS)
+    # k-means++ seeds from OpenCV's process-wide generator: without a reset the
+    # same page split differently depending on the pages built before it in
+    # the process. Ten attempts make the result depend little on the seed.
+    cv2.setRNGSeed(0)
+    _, _, centres = cv2.kmeans(sample, 2, None, crit, 10, cv2.KMEANS_PP_CENTERS)
     if np.abs(centres[0] - centres[1]).max() <= 6:
         return [], next_label
     dist = ((px[:, None, :] - centres[None]) ** 2).sum(axis=2)
@@ -991,22 +995,128 @@ def merge_boxes(boxes, gap=3, owner=None):
 
 
 def reach_edges(boxes, containers, shape, reach=7):
-    """Extend raster sides across the edge band to a nearby container or frame edge.
+    """Extend raster sides across the edge band to the edge they should meet.
 
     Raster seeds skip the band around container outlines, so a photo that
     meets a header ends a few pixels short of it and the page shows through.
+    A side may meet only an edge it faces: the near edge of a container
+    beyond it (whose columns or rows overlap it), the frame, or a side of the
+    container that holds the raster. Boxes beside the raster do not count (a
+    sliver 300px away once stopped course photos 3px short of their cards),
+    nor do cards lying on top of it (their bottoms stopped a header photo
+    above its true edge). A side already on such an edge stays, so a second
+    call (after patches are added) cannot walk it on to the next edge, and a
+    raster never grows out of its holder, where it would be painted under
+    the holder's fill.
     """
     h, w = shape[:2]
-    xs = {0, w} | {v for c in containers for v in (c.box[0], c.box[2])}
-    ys = {0, h} | {v for c in containers for v in (c.box[1], c.box[3])}
     out = []
-    for x0, y0, x1, y1 in boxes:
-        left = [v for v in xs if x0 - reach <= v < x0]
-        right = [v for v in xs if x1 < v <= x1 + reach]
-        top = [v for v in ys if y0 - reach <= v < y0]
-        bottom = [v for v in ys if y1 < v <= y1 + reach]
+    for box in boxes:
+        x0, y0, x1, y1 = box
+        holders = [c.box for c in containers if c.box[0] <= x0 and c.box[1] <= y0
+                   and x1 <= c.box[2] and y1 <= c.box[3]]
+        lx0, ly0, lx1, ly1 = min(holders, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]),
+                                 default=(0, 0, w, h))
+        cols = [c.box for c in containers if min(x1, c.box[2]) > max(x0, c.box[0])]
+        rows = [c.box for c in containers if min(y1, c.box[3]) > max(y0, c.box[1])]
+        tops = {0, ly0} | {b[3] for b in cols if b[3] <= y0 + 1}
+        bottoms = {h, ly1} | {b[1] for b in cols if b[1] >= y1 - 1}
+        lefts = {0, lx0} | {b[2] for b in rows if b[2] <= x0 + 1}
+        rights = {w, lx1} | {b[0] for b in rows if b[0] >= x1 - 1}
+        left = [v for v in lefts if max(x0 - reach, lx0) <= v < x0 and x0 not in lefts]
+        right = [v for v in rights if x1 < v <= min(x1 + reach, lx1) and x1 not in rights]
+        top = [v for v in tops if max(y0 - reach, ly0) <= v < y0 and y0 not in tops]
+        bottom = [v for v in bottoms if y1 < v <= min(y1 + reach, ly1) and y1 not in bottoms]
         out.append((max(left) if left else x0, max(top) if top else y0,
                     min(right) if right else x1, min(bottom) if bottom else y1))
+    return out
+
+
+def grow_rasters(boxes, containers, plate, render, glyphs=None, weak=12, share=0.5,
+                 reach=64, min_free=0.2, solid=32):
+    """Carry raster sides on across residue the containers leave unexplained.
+
+    A photo can fade into the page under cards lying on it (a hero picture
+    whose soft lower edge runs behind a row of tiles). The fade has no
+    texture, so it never seeds a raster, and the cards break it into pieces
+    too ragged to become plain boxes, so the page colour shows instead.
+
+    Each side moves outward while most of the uncovered pixels beyond it
+    still differ from the plate by more than `weak` (render is the page with
+    containers only). Lines mostly covered by containers are crossed without
+    counting either way. A side stops at a solid container ahead (both sides
+    at least `solid`) once such containers cover half of it, at the edge of
+    the container holding the raster, or after `reach` pixels. The raster is
+    cut from the plate, so the pixels it takes over are the design's own.
+    Inpainted glyph pixels (`glyphs`) never count as residue: the plate's
+    smudges there would otherwise pull a picture over live text.
+    """
+    h, w = plate.shape[:2]
+    resid = np.abs(plate.astype(np.int16) - render.astype(np.int16)).max(axis=2) > weak
+    if glyphs is not None:
+        resid &= ~cv2.dilate(glyphs.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    boxes_of = [c.box for c in containers]
+    out = []
+    for box in boxes:
+        x0, y0, x1, y1 = box
+        holders = [b for b in boxes_of if b[0] <= x0 and b[1] <= y0 and x1 <= b[2] and y1 <= b[3]]
+        hx0, hy0, hx1, hy1 = min(holders, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]),
+                                 default=(0, 0, w, h))
+        others = [b for b in boxes_of if b not in holders]
+        covered = np.zeros((h, w), bool)
+        for b in others:
+            covered[max(0, b[1]):b[3], max(0, b[0]):b[2]] = True
+        bad = resid & ~covered
+
+        def walk(lines, stop):
+            last = 0
+            for i, (n_bad, n_free, n_len) in enumerate(lines):
+                if stop(i):
+                    break
+                if n_free < min_free * n_len:
+                    continue
+                if n_bad < share * n_free:
+                    break
+                last = i + 1
+            return last
+
+        def solid_ahead(edges, cross0, cross1):
+            # (start, lo, hi): where each solid container ahead begins and what it spans
+            return [(s, max(lo, cross0), min(hi, cross1)) for s, lo, hi in edges
+                    if min(hi, cross1) > max(lo, cross0)]
+
+        def blocked(ahead, pos, length):
+            spans = sorted((lo, hi) for s, lo, hi in ahead if s <= pos)
+            run, end = 0, None
+            for lo, hi in spans:
+                if end is None or lo > end:
+                    run += hi - lo
+                    end = hi
+                elif hi > end:
+                    run += hi - end
+                    end = hi
+            return run >= 0.5 * length
+
+        firm = [b for b in others if b[2] - b[0] >= solid and b[3] - b[1] >= solid]
+        # bottom, then top
+        ys = range(y1, min(y1 + reach, hy1))
+        ahead = solid_ahead([(b[1], b[0], b[2]) for b in firm if b[1] >= y1], x0, x1)
+        lines = [(bad[y, x0:x1].sum(), (~covered[y, x0:x1]).sum(), x1 - x0) for y in ys]
+        y1n = y1 + walk(lines, lambda i: blocked(ahead, y1 + i, x1 - x0))
+        ys = range(y0 - 1, max(y0 - reach, hy0) - 1, -1)
+        ahead = solid_ahead([(-b[3], b[0], b[2]) for b in firm if b[3] <= y0], x0, x1)
+        lines = [(bad[y, x0:x1].sum(), (~covered[y, x0:x1]).sum(), x1 - x0) for y in ys]
+        y0n = y0 - walk(lines, lambda i: blocked(ahead, -(y0 - 1 - i) - 1, x1 - x0))
+        # right, then left, over the new height
+        xs = range(x1, min(x1 + reach, hx1))
+        ahead = solid_ahead([(b[0], b[1], b[3]) for b in firm if b[0] >= x1], y0n, y1n)
+        lines = [(bad[y0n:y1n, x].sum(), (~covered[y0n:y1n, x]).sum(), y1n - y0n) for x in xs]
+        x1n = x1 + walk(lines, lambda i: blocked(ahead, x1 + i, y1n - y0n))
+        xs = range(x0 - 1, max(x0 - reach, hx0) - 1, -1)
+        ahead = solid_ahead([(-b[2], b[1], b[3]) for b in firm if b[2] <= x0], y0n, y1n)
+        lines = [(bad[y0n:y1n, x].sum(), (~covered[y0n:y1n, x]).sum(), y1n - y0n) for x in xs]
+        x0n = x0 - walk(lines, lambda i: blocked(ahead, -(x0 - 1 - i) - 1, y1n - y0n))
+        out.append((x0n, y0n, x1n, y1n))
     return out
 
 

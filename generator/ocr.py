@@ -123,11 +123,54 @@ def measure(word, source):
     word.color = tuple(int(round(v)) for v in crop[strong].mean(axis=0))
     word.background = tuple(int(round(v)) for v in bg)
     word.contrast = float(peak)
-    word.mask = dist >= 12
-    word.mask_at = (X0, Y0)
+    word.mask, word.mask_at = glyph_pixels(source, word.box, bg, pad)
     full = np.zeros((h, w), bool)
-    full[Y0:Y1, X0:X1] = word.mask
+    mx, my = word.mask_at
+    mh, mw = word.mask.shape
+    full[my:my + mh, mx:mx + mw] = word.mask
     return full
+
+
+GLYPH_LEVEL = 12   # colour distance from the background that counts as glyph
+GLYPH_REACH = 3    # px past the padded box within which a word's glyphs are followed
+
+
+def glyph_pixels(source, box, bg, pad=2, reach=GLYPH_REACH):
+    """The glyph pixels a word's box holds, whole: (mask, top-left corner).
+
+    OCR boxes cut glyphs short. A comma's tail or a descender's tip outside
+    the box stayed in the plate and showed under the live text as a second,
+    fainter mark ("Torah„"), and a neighbour's edge inside the box was cut
+    out as a sliver. So the mask is made of connected glyph components: a
+    component that lies within `pad + reach` of the box is taken whole when
+    most of its ink, weighted by contrast, is inside the box, and left out
+    whole when it is not, such as a period the reader did not read, which
+    then stays in the plate. Ink that runs out of that window belongs to
+    something larger, such as a border, and keeps only its part within
+    `pad` of the box.
+    """
+    h, w = source.shape[:2]
+    x0, y0, x1, y1 = box
+    m = pad + reach
+    E0, F0, E1, F1 = max(0, x0 - m), max(0, y0 - m), min(w, x1 + m), min(h, y1 + m)
+    crop = source[F0:F1, E0:E1].astype(np.int16)
+    dist = np.abs(crop - np.asarray(bg, np.int16)).max(axis=2)
+    ink = dist >= GLYPH_LEVEL
+    n, labels = cv2.connectedComponents(ink.astype(np.uint8), connectivity=8)
+    rim = np.zeros(n, bool)
+    rim[np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]])] = True
+    rim[0] = False
+    inside = np.zeros(ink.shape, bool)
+    inside[max(0, y0 - F0):y1 - F0, max(0, x0 - E0):x1 - E0] = True
+    padded = np.zeros(ink.shape, bool)
+    padded[max(0, y0 - pad - F0):y1 + pad - F0, max(0, x0 - pad - E0):x1 + pad - E0] = True
+    weight = np.where(ink, dist, 0).astype(np.float64)
+    total = np.bincount(labels.ravel(), weights=weight.ravel(), minlength=n)
+    held = np.bincount(labels[inside], weights=weight[inside], minlength=n)
+    own = (held >= 0.5 * total) & ~rim
+    own[0] = False
+    mask = own[labels] | (rim[labels] & padded)
+    return mask, (E0, F0)
 
 
 def read_words(image, scale=2, psm=11, adaptive=True):
@@ -159,7 +202,36 @@ def read_words(image, scale=2, psm=11, adaptive=True):
             if any(iou(word.box, k.box) > 0.3 or (extra and inside(word.box, k.box)) for k in kept):
                 continue
             kept.append(word)
+    symbols = [w for w in runs[0] + runs[1] if w.text in SYMBOL_WORDS and w.conf >= 80]
+    for word in sorted(symbols, key=lambda w: -w.conf):
+        if between_words(word, kept) and not any(iou(word.box, k.box) > 0.3 for k in kept):
+            kept.append(word)
     return kept
+
+
+# Words without letters or digits that a line of text may hold. `plausible`
+# rejects symbol-only words, because icons read as "&", ">" or "=" are common,
+# so these count only between two words of a line, at their height. Otherwise
+# the "&" of "Torah & Character" was neither live text nor kept in a picture,
+# and it vanished from the page.
+SYMBOL_WORDS = frozenset({"&", "+"})
+
+
+def between_words(word, kept):
+    """A word with a kept word of about its height close on each side in its line."""
+    x0, y0, x1, y1 = word.box
+    h = y1 - y0
+    left = right = False
+    for k in kept:
+        kx0, ky0, kx1, ky1 = k.box
+        kh = ky1 - ky0
+        if min(y1, ky1) - max(y0, ky0) < 0.6 * min(h, kh) or not 0.6 <= h / max(kh, 1) <= 1.5:
+            continue
+        if 0 <= x0 - kx1 <= 1.5 * kh:
+            left = True
+        if 0 <= kx0 - x1 <= 1.5 * kh:
+            right = True
+    return left and right
 
 
 def inside(a, b, slack=2):
