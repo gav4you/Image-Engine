@@ -122,6 +122,20 @@ The references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 | Student v25 | hand-made prototype | 19.535 | 7.3% | 48.4% | 1081 |
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.6% | 1284 |
 
+The CI run on the hosted ubuntu-24.04 runner used the same Chrome build,
+Tesseract and Python packages, with Python 3.12. It measured:
+
+- generated pages: Student 7.424, Teacher 8.074, Rabbi 6.626 and Staff 7.870
+  MAE, with text recall from 81% to 90%
+- prototypes: 19.534 and 26.221
+
+Each machine reproduces its own numbers exactly. The prototypes agree within
+0.004, so rendering differences are tiny, but the generated pages themselves
+differ: Student's page is 867 KB on CI and 904 KB here. The likely cause is
+tiny floating-point differences between CPUs in OpenCV, BLAS and Skia. They
+flip near-tie decisions, such as whether a word passes verification or which
+refinement variant wins. The regression limits allow for this.
+
 The `visual/` optimiser's best CSS refinements of the prototypes score
 15.99 (Student) and 20.14 (Teacher). On the two roles with prototypes, the
 generated pages have 2.7 to 3.3 times lower MAE and two to three times the
