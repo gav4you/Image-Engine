@@ -104,6 +104,10 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             # it skips); without this the page colour shows through the gap.
             raster_boxes = segment.reach_edges(raster_boxes, list(emit.walk(roots)), plate.shape)
             boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400]))
+        grown = segment.grow_rasters(raster_boxes, list(emit.walk(roots)), plate, boxes_only, glyphs)
+        if grown != list(raster_boxes):
+            raster_boxes = segment.merge_boxes(grown, gap=0, owner=owner)
+            roots = segment.drop_inside_rasters(roots, raster_boxes)
         rasters = [emit.Raster(b, Image.fromarray(plate[b[1]:b[3], b[0]:b[2]])) for b in raster_boxes]
         timings["rasters"] = time.time() - t0 - sum(timings.values())
 
