@@ -133,17 +133,19 @@ The references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.6% | 1284 |
 
 The CI run on the hosted ubuntu-24.04 runner uses the same Chrome build
-(158.0.8127.88), Tesseract and Python packages, with Python 3.12. Before and
-after the weight change (67e386c → 6030f0f) it measured:
+(158.0.8127.88), Tesseract and Python packages, with Python 3.12. Before the
+weight change (67e386c), after it (6030f0f) and after the word step
+(e53569e; 0c1cf1d, which only adds the benchmark, scored the same) it
+measured:
 
 | Page | MAE | Text recall |
 |---|---|---|
-| Student | 7.424 → 6.935 | 90.2% → 90.7% |
-| Teacher | 8.074 → 7.738 | 88.8% → 87.2% |
-| Rabbi | 6.626 → 6.258 | 86.9% → 89.0% |
-| Staff | 7.870 → 7.346 | 81.2% → 81.6% |
+| Student | 7.424 → 6.935 → 6.039 | 90.2% → 90.7% → 89.7% |
+| Teacher | 8.074 → 7.738 → 6.929 | 88.8% → 87.2% → 92.6% |
+| Rabbi | 6.626 → 6.258 → 5.826 | 86.9% → 89.0% → 95.9% |
+| Staff | 7.870 → 7.346 → 6.808 | 81.2% → 81.6% → 85.5% |
 
-The prototypes scored 19.534 and 26.221 on CI in both runs.
+The prototypes scored 19.534 and 26.221 MAE on CI in all three runs.
 
 Each machine reproduces its own numbers exactly. The prototypes agree within
 0.004, so rendering differences are tiny, but the generated pages themselves
@@ -202,6 +204,9 @@ The word step lowered MAE and raised text recall on all four pages:
 | Teacher | 7.472 → 6.710 | 92.2% → 93.8% |
 | Rabbi | 6.038 → 5.512 | 92.4% → 94.5% |
 | Staff | 7.114 → 6.505 | 85.5% → 87.0% |
+
+On CI, MAE fell by 0.43–0.90 on every page, and text recall rose by 3.9–6.9
+points on Teacher, Rabbi and Staff and fell by 1.0 point on Student.
 
 A single font cannot follow the pictures' lettering along a whole line.
 Fitting each word on its own, before refinement, lowered the text error by
