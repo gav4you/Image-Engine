@@ -124,17 +124,23 @@ The references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 | Student v25 | hand-made prototype | 19.535 | 7.3% | 48.4% | 1081 |
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.6% | 1284 |
 
-The CI run on the hosted ubuntu-24.04 runner uses the same Chrome build,
-Tesseract and Python packages, with Python 3.12. Before the weight change
-(67e386c) it measured:
+The CI run on the hosted ubuntu-24.04 runner uses the same Chrome build
+(158.0.8127.88), Tesseract and Python packages, with Python 3.12. Before and
+after the weight change (67e386c → 6030f0f) it measured:
 
-- generated pages: Student 7.424, Teacher 8.074, Rabbi 6.626 and Staff 7.870
-  MAE, with text recall from 81% to 90%
-- prototypes: 19.534 and 26.221
+| Page | MAE | Text recall |
+|---|---|---|
+| Student | 7.424 → 6.935 | 90.2% → 90.7% |
+| Teacher | 8.074 → 7.738 | 88.8% → 87.2% |
+| Rabbi | 6.626 → 6.258 | 86.9% → 89.0% |
+| Staff | 7.870 → 7.346 | 81.2% → 81.6% |
+
+The prototypes scored 19.534 and 26.221 on CI in both runs.
 
 Each machine reproduces its own numbers exactly. The prototypes agree within
 0.004, so rendering differences are tiny, but the generated pages themselves
-differ: Student's page is 867 KB on CI and 904 KB here. The likely cause is
+differ: Teacher's page has 42 containers and 125 images on CI, and 43 and
+121 here. The likely cause is
 tiny floating-point differences between CPUs in OpenCV, BLAS and Skia. They
 flip near-tie decisions, such as whether a word passes verification or which
 refinement variant wins. The regression limits allow for this.
@@ -168,7 +174,8 @@ images are lossless and the fonts are embedded. A page has 27–43 containers,
 
 The last step lowered MAE on all four pages: Teacher 7.921 → 7.472, Rabbi
 6.475 → 6.038 and Staff 7.610 → 7.114. Text recall moved between −1.5 and
-+0.7 points per page. Most heading weights are now visibly closer to the
++0.7 points per page. On CI, MAE fell by 0.34–0.52 on every page and text
+recall moved between −1.6 and +2.1 points. Most heading weights are now visibly closer to the
 picture: "Good Morning, Daniel" was 500 and is now 900, and "Continue your
 Torah journey" was 700 and is now 400. The step is not a clean holdout
 result. Its failure was first seen on Rabbi headings, and the variants
