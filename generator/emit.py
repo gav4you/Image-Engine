@@ -47,6 +47,7 @@ class Text:
     box: tuple = None             # measured ink box in the design
     parent: object = None
     words: list = field(default_factory=list)
+    spans: list = field(default_factory=list)    # per word, see textfit.word_spans
 
     @property
     def text(self):
@@ -132,6 +133,8 @@ def text_html(t, depth):
     ox, oy = origin(t.parent)
     style = [f"left:{px(t.x - ox)}", f"top:{px(round(t.baseline) - t.ascent - oy)}",
              f"font:{t.weight} {px(t.size)}/normal IESans,sans-serif"]
+    if t.spans:
+        return words_html(t, style, depth)
     if abs(t.letter) >= 0.01:
         style.append(f"letter-spacing:{px(t.letter)}")
     if abs(t.word) >= 0.01:
@@ -145,6 +148,56 @@ def text_html(t, depth):
             parts.append(sep + escape(text))
         else:
             parts.append(f'{sep}<span style="color:{rgb(color)}">{escape(text)}</span>')
+    return "  " * depth + f'<{t.tag} class="t" style="{";".join(style)}">{"".join(parts)}</{t.tag}>\n'
+
+
+WORD_LETTER = 0.04   # em; most a word's letter spacing may differ from its line's
+WORD_GAP = 0.25      # em; least ink gap between words, about a space in the line
+
+
+def word_places(t):
+    """Per word: (pen offset from the line's left, letter spacing).
+
+    Each word is centred on its ink box in the design. Its letter spacing
+    may move a little from the line's towards the design's width, and a
+    word that would come nearer its neighbour than a space is moved right,
+    so the words still read as words.
+    """
+    out, right = [], None
+    for centre, width, over, ink, n in t.spans:
+        letter = t.letter
+        if n >= 2:
+            want = (width - t.size * ink / 100) / (n - 1)
+            letter = min(max(want, t.letter - WORD_LETTER * t.size), t.letter + WORD_LETTER * t.size)
+        drawn = t.size * ink / 100 + letter * (n - 1)
+        left = centre - drawn / 2
+        if right is not None:
+            left = max(left, right + WORD_GAP * t.size)
+        right = left + drawn
+        out.append((left + over * t.size / 100, letter))
+    return out
+
+
+def words_html(t, style, depth):
+    """A line whose words each sit at their own measured place.
+
+    The design's lettering is not a real font, so its word gaps and widths
+    drift from any font's. Each word is a span at its own offset; spaces stay
+    in the text, so the line copies as one line.
+    """
+    base = t.runs[0][1]
+    style.append(f"color:{rgb(base)}")
+    colours = [c for text, c in t.runs for _ in text.split(" ")]
+    last = len(t.words) - 1
+    parts = []
+    for i, (w, (dx, letter), c) in enumerate(zip(t.words, word_places(t), colours)):
+        st = [f"left:{px(dx)}"]
+        if abs(letter) >= 0.01:
+            st.append(f"letter-spacing:{px(letter)}")
+        if c != base:
+            st.append(f"color:{rgb(c)}")
+        parts.append(f'<span class="w" style="{";".join(st)}">{escape(w.text)}'
+                     f'{" " if i < last else ""}</span>')
     return "  " * depth + f'<{t.tag} class="t" style="{";".join(style)}">{"".join(parts)}</{t.tag}>\n'
 
 
@@ -164,7 +217,8 @@ body{{position:relative;width:1536px;height:864px;overflow:hidden;background:{ba
 font-family:IESans,sans-serif}}
 .c{{position:absolute;box-sizing:border-box}}
 .r{{position:absolute;display:block}}
-.t{{position:absolute;margin:0;white-space:pre;z-index:1}}"""
+.t{{position:absolute;margin:0;white-space:pre;z-index:1}}
+.w{{position:absolute;top:0}}"""
     body = children_html(top_rasters, roots, top_texts, 1)
     return f"""<!DOCTYPE html>
 <html lang="en">

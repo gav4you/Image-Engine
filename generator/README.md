@@ -75,11 +75,18 @@ drawing it in the same headless Chrome that scores the page.
    inflate a line. Each weight is drawn over the text-free plate in the
    line's colours and compared with the design after a 2px Gaussian blur.
    The closest weight wins, and a lighter one within 3% of it is preferred.
+   Each word is then centred on its own ink box in the design. Its letter
+   spacing may move up to 0.04em from the line's towards the word's width,
+   and no word comes nearer its neighbour than 0.25em, about a space.
    Whole-page renders then refine all lines at once: ±1px offsets, ±4% size,
-   letter spacing and half-pixel moves.
+   letter spacing and half-pixel moves. Words are placed from their boxes
+   again after every change, so a size change cannot push them into each
+   other.
 7. **Write the page** (`emit.py`). Every element is absolutely positioned
    inside its innermost container, so the DOM nests like the design. Text
-   paints above images and boxes.
+   paints above images and boxes. Each word is a span at its own offset;
+   the spaces stay in the text, so a line still selects and copies as one
+   line.
 
 Fonts are Lato 2.015 subsets renamed **IESans**, because Lato has a Reserved
 Font Name under the OFL. `fonts/build_fonts.py` rebuilds them from the system
@@ -117,10 +124,10 @@ The references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 
 | Page | Kind | MAE | Raster coverage | Text recall | DOM text chars |
 |---|---|---|---|---|---|
-| Student `21320(7).webp` | generated | **6.717** | 29.5% | **88.7%** | 945 |
-| Teacher `21325(7).webp` | generated | **7.472** | 29.8% | **92.2%** | 1186 |
-| Rabbi `21326(1).webp` | engine test artifact (holdout) | **6.038** | 32.4% | **92.4%** | 878 |
-| Staff `21327(1).webp` | engine test artifact (holdout) | **7.114** | 31.6% | **85.5%** | 1310 |
+| Student `21320(7).webp` | generated | **5.703** | 29.5% | **89.2%** | 945 |
+| Teacher `21325(7).webp` | generated | **6.710** | 29.8% | **93.8%** | 1186 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **5.512** | 32.4% | **94.5%** | 878 |
+| Staff `21327(1).webp` | engine test artifact (holdout) | **6.505** | 31.6% | **87.0%** | 1310 |
 | Student v25 | hand-made prototype | 19.535 | 7.3% | 48.4% | 1081 |
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.6% | 1284 |
 
@@ -147,7 +154,7 @@ refinement variant wins. The regression limits allow for this.
 
 The `visual/` optimiser's best CSS refinements of the prototypes score
 15.99 (Student) and 20.14 (Teacher). On the two roles with prototypes, the
-generated pages have 2.9 to 3.5 times lower MAE and 1.8 to 2.8 times the
+generated pages have 3.4 to 3.9 times lower MAE and 1.8 to 2.9 times the
 text recall. The holdouts score in the same range as Student and Teacher.
 Up to the weight step described below, the method was tuned on those two
 pages only.
@@ -156,8 +163,8 @@ The cost is raster coverage. About 30% of each generated frame is image,
 against 7% and 23% for the prototypes. The hero photograph alone is about
 25% of the frame. The rest is course thumbnails, avatars and icons.
 
-A page builds in 21–25 s: OCR 3 s, segmentation 3 s, images 0.5 s, text
-fitting 10–12 s and evaluation 4–6 s. Each page is about 0.9 MB because the
+A page builds in 21–26 s: OCR 2–4 s, segmentation 3 s, images 0.5 s, text
+fitting 9–11 s and evaluation 5–8 s. Each page is 0.9–1.0 MB because the
 images are lossless and the fonts are embedded. A page has 27–43 containers,
 78–131 images and 74–119 text elements.
 
@@ -171,6 +178,7 @@ images are lossless and the fonts are embedded. A page has 27–43 containers,
 | Duplicate strips removed, larger surfaces block growth, images reach container edges, edge snapping with circle-aware shape fit | 7.218 | 29.5% |
 | Icon-like tokens rejected ("eee", lone letters, "\|", unbalanced brackets) | 7.212 | 29.5% |
 | Weight chosen by blurred error over the plate, lighter on a near-tie; the render refinement no longer changes weight | 6.717 | 29.5% |
+| Each word centred on its own ink box, letter spacing within 0.04em of the line's, word gaps of at least 0.25em | 5.703 | 29.5% |
 
 The last step lowered MAE on all four pages: Teacher 7.921 → 7.472, Rabbi
 6.475 → 6.038 and Staff 7.610 → 7.114. Text recall moved between −1.5 and
@@ -184,6 +192,29 @@ refinement) were scored on all four pages. All of them gave a mean MAE
 between 6.825 and 6.860. The 2px blur comes from that diagnosis. Dropping
 the weight steps and the 3% tolerance are what Student and Teacher favour
 on text recall.
+
+The word step lowered MAE and raised text recall on all four pages:
+
+| Page | MAE | Text recall |
+|---|---|---|
+| Student | 6.717 → 5.703 | 88.7% → 89.2% |
+| Teacher | 7.472 → 6.710 | 92.2% → 93.8% |
+| Rabbi | 6.038 → 5.512 | 92.4% → 94.5% |
+| Staff | 7.114 → 6.505 | 85.5% → 87.0% |
+
+A single font cannot follow the pictures' lettering along a whole line.
+Fitting each word on its own, before refinement, lowered the text error by
+10–22% per page in an offline comparison over all four pages. That
+comparison, and the merged words the first two versions produced (below),
+were looked at on all four pages, so this is not a clean holdout result
+either. The two limits were set once and not tuned: 0.25em is about the
+width of the IESans space (0.256em). Changing either limit made at least one
+score worse. Without the letter-spacing step (0em), MAE rose by 0.28–0.48
+and text recall fell below the line fit's on all four pages. A 0.08em limit
+left MAE within 0.01 and lowered recall on Student and Teacher, by 1.6 and
+0.8 points. A 0.15em gap lowered MAE by a further 0.04–0.16 but lowered
+recall on three pages, Teacher's by 3.3 points. A 0.35em gap pushed words
+along their lines and raised MAE above the line fit's on three pages.
 
 Tried and removed:
 
@@ -200,6 +231,15 @@ Tried and removed:
 - **Weight steps in the render refinement.** Page error has the same bias.
   Once weights came from the blurred fit, the steps no longer helped: the
   four pages' mean MAE was 6.835 with them and 6.825 without.
+- **Free letter spacing per word.** Fitting each word's letter spacing to
+  its width lowered the four pages' mean MAE from 6.835 to 6.298, but word
+  gaps closed and some words stopped reading at all. Text recall fell
+  2.4–6.9 points per page. OCR read "MyPersonal", "18Graded" and
+  "StaffOperation".
+- **Words placed before refinement.** Centring words with the line's
+  spacing, with offsets fixed before refinement and no gap limit, gave a
+  mean MAE of 6.461, but neighbouring words closed up ("Can you", "How does"
+  and "Keep our" read as one word) and text recall fell 1.1–3.4 points.
 - **Accepting every word from the adaptive OCR passes.** They read digits
   and fragments from icons and photo texture. MAE improved slightly on
   Student but got worse on both holdouts.
@@ -215,10 +255,12 @@ Tried and removed:
   overlap. The same happens in other "label: value" rows.
 - **Small light-grey text is dropped** when its synthesis correlation is
   low, for example Teacher's "2h", "4h", "6h", "18" and "AM". It stays in
-  the picture (a raster) instead of becoming text.
-- **The lettering is approximate.** The pictures have no real font. IESans
-  (Lato) matches the widths, but glyph shapes and spacing differ, so
-  letter-level error remains in every line. Its lowercase is also smaller
+  the picture (a raster) instead of becoming text. A word next to such a
+  remnant can run into it: Teacher's "11:00" now reads "11:00AM".
+- **The lettering is approximate.** The pictures have no real font. Each
+  word now sits on its own box, but glyph shapes and the spacing inside
+  words still differ, so letter-level error remains in every line. Text is
+  still about two thirds of each page's MAE. Its lowercase is also smaller
   than the pictures' at the same overall height, so bold headings need
   IESans Black (900) to carry the same ink.
 - **Heavy headings can have touching letters.** IESans Bold and Black are
@@ -231,7 +273,8 @@ Tried and removed:
 - **Icons are images**, not SVG or an icon font, and photos are lossless
   crops, so pages are large (~0.9 MB).
 - **The layout is fixed.** Absolute positions at 1536×864 reproduce the
-  picture, not a responsive site. Turning the container tree into flex/grid
+  picture, not a responsive site. Each word is placed on its own, so
+  editing one word does not move the rest of its line. Turning the container tree into flex/grid
   layout is the next step.
 - **The Rabbi seventh tile reads "My Learning".** The owner's manual says
   "Beis Midrash". The generator follows the picture, and the holdout page is
@@ -246,7 +289,7 @@ Tried and removed:
 | `ocr.py` | Tesseract passes, plausibility filter, glyph measurement, line grouping |
 | `segment.py` | plate, components, fills, shapes, snapping, growth, shadows, image regions |
 | `textfit.py` | canvas metrics, word verification, analytic text fit, render refinement |
-| `emit.py` | nested absolutely positioned HTML with embedded fonts and images |
+| `emit.py` | nested absolutely positioned HTML with embedded fonts and images, per-word placement |
 | `render.py` | headless Chrome under the capture contract |
 | `evaluate.py` | MAE, raster coverage, text recall |
 | `test_generator.py` | synthetic-image unit tests and a render → rebuild round trip |

@@ -7,6 +7,7 @@ browser or Tesseract is available.
 
     python -m unittest discover -s generator -v
 """
+import re
 import shutil
 import sys
 import tempfile
@@ -190,6 +191,31 @@ class TextTests(unittest.TestCase):
                   for c in (right, thin)]
         self.assertAlmostEqual(raw[0], raw[1], delta=0.1)
         self.assertLess(smooth[0], smooth[1] - 2)
+
+    def test_words_stay_on_their_boxes_at_any_size(self):
+        # Each word is centred on its design box whatever size refinement
+        # settles on; letter spacing moves at most WORD_LETTER from the
+        # line's, and a word never comes nearer its neighbour than WORD_GAP.
+        m = self.Metrics()                     # 10px of ink per letter at 20px
+        words = [self.Word("Hello", (100, 10, 150, 30)), self.Word("world", (158, 10, 212, 30)),
+                 self.Word("ok", (214, 10, 232, 30))]
+        spans = textfit.word_spans(words, dict(x=100.0, size=20.0), 400, m)
+        for size in (20.0, 21.0):
+            t = emit.Text(runs=[("Hello world", (0, 0, 0)), ("ok", (200, 0, 0))], x=103.0,
+                          baseline=30, weight=400, size=size, ascent=14, box=(100, 10, 232, 30),
+                          words=words, spans=spans)
+            ink = []
+            for (dx, letter), w in zip(emit.word_places(t), words):
+                self.assertLessEqual(abs(letter - t.letter), emit.WORD_LETTER * size + 1e-9)
+                left = t.x + dx                # the test metric has no overhang
+                ink.append((left, left + size * len(w.text) / 2 + letter * (len(w.text) - 1)))
+            self.assertAlmostEqual(sum(ink[0]) / 2, 125 + 3, delta=1e-6)   # follows the line's x
+            self.assertAlmostEqual(sum(ink[1]) / 2, 185 + 3, delta=1e-6)
+            self.assertAlmostEqual(ink[2][0] - ink[1][1], emit.WORD_GAP * size, delta=1e-6)
+        html = emit.document("#eef1f6", [], [], [t], title="T", weights=[400])
+        body = html.split("<body", 1)[1]
+        self.assertEqual(body.count('class="w"'), 3)
+        self.assertIn("Hello world ok", re.sub(r"<[^>]+>", "", body))
 
     def test_wordlike(self):
         self.assertTrue(textfit.wordlike("Assignments"))

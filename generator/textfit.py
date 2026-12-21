@@ -295,12 +295,29 @@ def fit_lines(browser, metrics, source, lines, plate):
         texts.append(Text(runs=list(line.runs), x=fit["x"], baseline=fit["baseline"],
                           weight=best, size=fit["size"], letter=fit["letter"],
                           word=fit["word"], ascent=fit["ascent"], box=line.ink,
-                          words=line.words))
+                          words=line.words,
+                          spans=word_spans(line.words, fit, best, metrics)))
     if texts:
         top = max(texts, key=lambda t: t.size)
         if top.size >= 1.6 * float(np.median([t.size for t in texts])):
             top.tag = "h1"
     return texts
+
+
+def word_spans(words, fit, weight, metrics):
+    """What a line needs to set each word on its own ink box at any size.
+
+    Per word: the design's ink centre from the fitted pen origin, its ink
+    width, and the font's left overhang and ink width in % of the em. The
+    words are placed from these when the page is written (emit.word_places),
+    so refinement can change size and spacing without moving words off
+    their boxes or into each other.
+    """
+    out = []
+    for w, m in zip(words, metrics.get([(w.text, weight) for w in words])):
+        out.append(((w.ink[0] + w.ink[2]) / 2 - fit["x"], w.ink[2] - w.ink[0] + INK_BIAS,
+                    m[0], m[0] + m[1], len(w.text)))
+    return out
 
 
 def local_errors(render, source, texts, pad=2):
