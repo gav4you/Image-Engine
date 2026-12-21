@@ -1,0 +1,423 @@
+"""OCR tuned for rendered UI designs: multi-pass Tesseract or PP-OCRv6.
+
+Tesseract reads dark text on light backgrounds best, while dashboards mix both
+polarities. Each image is read at 2x scale in grey and inverted grey, plus
+adaptive-threshold passes that may add only sure, long words, and the passes
+are merged. Every accepted word then gets a pixel-level glyph mask,
+a tight ink box and an ink colour measured from the source image itself, so
+later stages never depend on Tesseract's loose word boxes.
+
+PP-OCRv6 (through RapidOCR, offline ONNX models) reads more words correctly,
+but its boxes are line-height and a few pixels off, and it glues separators
+such as "·" to the word before. `read_pp` splits its lines at spaces and
+separators using per-character boxes and snaps each word to its glyphs. The
+reader is chosen per build.
+"""
+from dataclasses import dataclass, field
+import os
+import re
+from concurrent.futures import ThreadPoolExecutor
+
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
+import pytesseract
+
+READERS = ("tesseract", "ppocr")
+
+
+@dataclass
+class Word:
+    text: str
+    conf: float
+    box: tuple          # Tesseract box in source pixels (x0, y0, x1, y1)
+    variant: str
+    ink: tuple = None   # tight glyph box measured from pixels
+    color: tuple = None
+    background: tuple = None
+    contrast: float = 0.0
+    mask: object = None   # glyph pixels (dist >= 12) inside the padded box
+    mask_at: tuple = None # (x, y) of the mask's top-left corner
+    match: float = None   # synthesis correlation from textfit.verify_words
+
+
+@dataclass
+class Line:
+    words: list
+    ink: tuple
+    runs: list = field(default_factory=list)   # [(text, color)] split by colour
+
+    @property
+    def text(self):
+        return " ".join(w.text for w in self.words)
+
+
+# The passes run as parallel Tesseract processes; OpenMP threads inside each
+# would oversubscribe the cores and slow a page from seconds to minutes.
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+
+
+def _read(gray, scale, psm, variant, extra=""):
+    data = pytesseract.image_to_data(gray, config=f"--psm {psm} {extra}".strip(),
+                                     output_type=pytesseract.Output.DICT)
+    words = []
+    for i, text in enumerate(data["text"]):
+        text = text.strip()
+        conf = float(data["conf"][i])
+        if not text or conf < 0:
+            continue
+        x, y = data["left"][i] / scale, data["top"][i] / scale
+        w, h = data["width"][i] / scale, data["height"][i] / scale
+        words.append(Word(text, conf, (int(x), int(y), int(np.ceil(x + w)),
+                                       int(np.ceil(y + h))), variant))
+    return words
+
+
+def iou(a, b):
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2]-a[0])*(a[3]-a[1]) + (b[2]-b[0])*(b[3]-b[1]) - inter
+    return inter / union if union else 0.0
+
+
+def plausible(word):
+    """Reject icon glyphs that Tesseract reads as stray characters."""
+    t = word.text
+    letters = sum(c.isalnum() for c in t)
+    if letters == 0:
+        return False
+    if word.conf >= 75:
+        return True
+    if len(t) == 1:
+        return t.isdigit() and word.conf >= 60
+    if word.conf < 45:
+        return False
+    # Mixed junk such as "a5", "©", "ao |" from icons and photo edges.
+    if letters / len(t) < 0.6:
+        return False
+    return bool(re.search(r"[A-Za-z]{2,}|\d", t))
+
+
+def measure(word, source):
+    """Glyph mask, tight ink box, ink and background colour from pixels."""
+    h, w = source.shape[:2]
+    x0, y0, x1, y1 = word.box
+    pad = 2
+    X0, Y0 = max(0, x0 - pad), max(0, y0 - pad)
+    X1, Y1 = min(w, x1 + pad), min(h, y1 + pad)
+    crop = source[Y0:Y1, X0:X1].astype(np.int16)
+    if crop.size == 0:
+        return None
+    ring = np.concatenate([crop[0], crop[-1], crop[:, 0], crop[:, -1]])
+    bg = np.median(ring, axis=0)
+    dist = np.abs(crop - bg).max(axis=2)
+    peak = dist.max()
+    if peak < 30:
+        return None
+    mask = dist >= max(20, 0.3 * peak)
+    ys, xs = np.nonzero(mask)
+    strong = dist >= 0.8 * peak
+    word.ink = (X0 + int(xs.min()), Y0 + int(ys.min()),
+                X0 + int(xs.max()) + 1, Y0 + int(ys.max()) + 1)
+    word.color = tuple(int(round(v)) for v in crop[strong].mean(axis=0))
+    word.background = tuple(int(round(v)) for v in bg)
+    word.contrast = float(peak)
+    word.mask = dist >= 12
+    word.mask_at = (X0, Y0)
+    full = np.zeros((h, w), bool)
+    full[Y0:Y1, X0:X1] = word.mask
+    return full
+
+
+def read_words(image, scale=2, psm=11, adaptive=True):
+    """OCR both polarities and keep the most confident reading of each word.
+
+    Tesseract's default global Otsu threshold can turn light text on a dark
+    strip of an otherwise light page (a header, a button) into a solid block
+    in either polarity. With `adaptive`, adaptive-Otsu and Sauvola passes add
+    words the two main passes missed, but only confident, long ones: on
+    photos those binarisations read a lot of texture as text.
+    """
+    rgb = image.convert("RGB")
+    big = rgb.resize((rgb.width * scale, rgb.height * scale), Image.Resampling.LANCZOS)
+    gray = big.convert("L")
+    passes = [(gray, "gray", ""), (ImageOps.invert(gray), "invert", "")]
+    if adaptive:
+        passes += [(gray, "adaptive", "-c thresholding_method=1"),
+                   (gray, "sauvola", "-c thresholding_method=2")]
+    with ThreadPoolExecutor(len(passes)) as pool:
+        runs = list(pool.map(lambda p: _read(p[0], scale, psm, p[1], p[2]), passes))
+    kept = []
+    for found in (runs[0] + runs[1], [w for run in runs[2:] for w in run]):
+        extra = bool(kept)
+        for word in sorted(found, key=lambda w: -w.conf):
+            if not plausible(word):
+                continue
+            if extra and not confident_extra(word):
+                continue
+            if any(iou(word.box, k.box) > 0.3 or (extra and inside(word.box, k.box)) for k in kept):
+                continue
+            kept.append(word)
+    return kept
+
+
+def inside(a, b, slack=2):
+    """Box a lies within box b, or b within a."""
+    def within(p, q):
+        return p[0] >= q[0] - slack and p[1] >= q[1] - slack and p[2] <= q[2] + slack and p[3] <= q[3] + slack
+    return within(a, b) or within(b, a)
+
+
+def confident_extra(word):
+    """Extra passes add only sure, long words: on these dashboards their other
+    finds were digits and fragments read from icons and photo texture."""
+    t = word.text.strip(".,:;!?()")
+    return word.conf >= 90 and len(t) >= 4 and t.isalpha()
+
+
+def similar(c1, c2, tol=60):
+    return max(abs(a - b) for a, b in zip(c1, c2)) <= tol
+
+
+def group_lines(words):
+    """Join words that share a baseline band and sit within a word gap."""
+    words = sorted(words, key=lambda w: (w.ink[1] + w.ink[3]) / 2)
+    lines = []
+    for word in sorted(words, key=lambda w: w.ink[0]):
+        x0, y0, x1, y1 = word.ink
+        hgt = y1 - y0
+        best = None
+        for line in lines:
+            last = line.words[-1]
+            lx0, ly0, lx1, ly1 = line.ink
+            lh = max(w.ink[3] - w.ink[1] for w in line.words)
+            overlap = min(y1, ly1) - max(y0, ly0)
+            gap = x0 - last.ink[2]
+            if (overlap >= 0.5 * min(hgt, ly1 - ly0) and -2 <= gap <= 0.75 * max(hgt, lh)
+                    and 0.45 <= hgt / max(lh, 1) <= 2.2):
+                if best is None or gap < best[0]:
+                    best = (gap, line)
+        if best:
+            line = best[1]
+            line.words.append(word)
+            lx0, ly0, lx1, ly1 = line.ink
+            line.ink = (min(lx0, x0), min(ly0, y0), max(lx1, x1), max(ly1, y1))
+        else:
+            lines.append(Line([word], word.ink))
+    for line in lines:
+        runs = []
+        for word in line.words:
+            if runs and similar(runs[-1][1], word.color):
+                text, color, n = runs[-1]
+                mixed = tuple(round((c * n + d) / (n + 1)) for c, d in zip(color, word.color))
+                runs[-1] = (text + " " + word.text, mixed, n + 1)
+            else:
+                runs.append((word.text, word.color, 1))
+        line.runs = [(t, c) for t, c, _ in runs]
+    lines.sort(key=lambda l: (l.ink[1], l.ink[0]))
+    return lines
+
+
+def glyph_mask(words, shape):
+    """Union of the glyph masks of the given (measured) words."""
+    mask = np.zeros(shape[:2], bool)
+    for w in words:
+        x, y = w.mask_at
+        mh, mw = w.mask.shape
+        mask[y:y + mh, x:x + mw] |= w.mask
+    return mask
+
+
+def measured_words(image, adaptive=True, reader="tesseract"):
+    """OCR words that carry a pixel measurement (ink box, colours, mask)."""
+    source = np.asarray(image.convert("RGB"))
+    if reader == "tesseract":
+        words = read_words(image, adaptive=adaptive)
+    elif reader == "ppocr":
+        words = read_pp(source)
+    else:
+        raise ValueError(f"unknown reader {reader!r}; choose one of {', '.join(READERS)}")
+    return [w for w in words if measure(w, source) is not None]
+
+
+# --- PP-OCRv6 through RapidOCR ------------------------------------------------
+
+# Drawn between words and never part of one. PP-OCRv6 glues the small ones to
+# the word before ("Torah·Guidance·"); Tesseract reads them, if at all, as
+# separate junk that `plausible` drops, so they stay in the plate either way.
+SEPARATORS = frozenset("•·∙‧◦●○▪■□|│¦→←↑↓⇒⇐›‹»«▸▶►◂◀<>")
+
+_PP = None
+
+
+def pp_available():
+    import importlib.util
+    return importlib.util.find_spec("rapidocr") is not None and \
+        importlib.util.find_spec("onnxruntime") is not None
+
+
+def pp_engine():
+    """RapidOCR with its bundled PP-OCRv6 models, built once per process."""
+    global _PP
+    if _PP is None:
+        from rapidocr import RapidOCR
+        _PP = RapidOCR(params={"Global.log_level": "error",
+                               "Global.return_word_box": True,
+                               "Global.return_single_char_box": True})
+    return _PP
+
+
+def quad_box(quad):
+    q = np.asarray(quad, float).reshape(-1, 2)
+    return (float(q[:, 0].min()), float(q[:, 1].min()), float(q[:, 0].max()), float(q[:, 1].max()))
+
+
+def pp_lines(source):
+    """[(text, [(char, score, box)])] for each line PP-OCRv6 reads in an RGB array.
+
+    The characters are the line's non-space characters in order, each with a
+    line-height box.
+    """
+    result = pp_engine()(np.ascontiguousarray(source[:, :, ::-1]))   # RapidOCR takes BGR
+    lines = []
+    for text, chars in zip(result.txts or (), result.word_results or ()):
+        lines.append((text, [(c, float(s), quad_box(q)) for c, s, q in chars]))
+    return lines
+
+
+def split_line(text, chars):
+    """Words and separators of one reader line: ([(word, score, box)], [box]).
+
+    Spaces and separator symbols end a word; separators are returned apart,
+    as boxes only. A word's box spans its characters' boxes and its score is
+    their mean. If the characters do not line up with the text, the words
+    share the span of all characters in proportion to their length.
+    """
+    if len(chars) != sum(not c.isspace() for c in text):
+        if not chars:
+            return [], []
+        boxes = np.array([b for _, _, b in chars], float)
+        x0, y0, x1, y1 = boxes[:, 0].min(), boxes[:, 1].min(), boxes[:, 2].max(), boxes[:, 3].max()
+        score = float(np.mean([s for _, s, _ in chars]))
+        cleaned = "".join(" " if c in SEPARATORS else c for c in text)
+        out, total = [], max(1, len(cleaned))
+        for part in re.finditer(r"\S+", cleaned):
+            a, b = part.start() / total, part.end() / total
+            out.append((part.group(), score, (x0 + a * (x1 - x0), y0, x0 + b * (x1 - x0), y1)))
+        return out, []
+    words, separators, run = [], [], []
+
+    def flush():
+        if run:
+            boxes = np.array([b for _, _, b in run], float)
+            words.append(("".join(c for c, _, _ in run), float(np.mean([s for _, s, _ in run])),
+                          (boxes[:, 0].min(), boxes[:, 1].min(), boxes[:, 2].max(), boxes[:, 3].max())))
+            run.clear()
+
+    it = iter(chars)
+    for ch in text:
+        if ch.isspace():
+            flush()
+            continue
+        _, score, box = next(it)
+        if ch in SEPARATORS:
+            flush()
+            separators.append(box)
+        else:
+            run.append((ch, score, box))
+    flush()
+    return words, separators
+
+
+def snap(source, box, others=(), reach=0.0):
+    """Tight ink box of the glyphs a reader placed in a loose line-height box.
+
+    The background comes from the border of the reader's own box, not from a
+    wider search region, whose edge can fall on another surface (the rim of a
+    button) and turn that whole surface into "ink". Ink components are found
+    in a region a text height wider than the box. One that runs out of that
+    region, or is a solid block as large as the text (a pill, a badge, a
+    bar), is not a glyph. The rest belong to the nearest of this box and the
+    `others` on its line (the other words and the separators) by horizontal
+    distance from their centre, and this word keeps those within `reach` of
+    its box: PP-OCR boxes sit up to about half a character off the ink, so a
+    first or last letter can fall just outside, while an icon beside the word
+    lies farther out and a separator is nearer its own box.
+    """
+    H, W = source.shape[:2]
+    x0, y0, x1, y1 = box
+    h = y1 - y0
+    if h < 3 or x1 - x0 < 2:
+        return None
+    X0, X1 = int(max(0, x0 - h)), int(min(W, np.ceil(x1 + h)))
+    Y0, Y1 = int(max(0, y0 - 0.3 * h)), int(min(H, np.ceil(y1 + 0.3 * h)))
+    bx0, by0 = max(X0, int(x0)), max(Y0, int(y0))
+    bx1, by1 = min(X1, int(np.ceil(x1))), min(Y1, int(np.ceil(y1)))
+    if bx1 - bx0 < 2 or by1 - by0 < 2:
+        return None
+    inner = source[by0:by1, bx0:bx1].astype(np.int16)
+    ring = np.concatenate([inner[0], inner[-1], inner[:, 0], inner[:, -1]])
+    dist = np.abs(source[Y0:Y1, X0:X1].astype(np.int16) - np.median(ring, axis=0)).max(axis=2)
+    peak = dist[by0 - Y0:by1 - Y0, bx0 - X0:bx1 - X0].max()
+    if peak < 30:
+        return None
+    mask = (dist >= max(20, 0.3 * peak)).astype(np.uint8)
+    n, _, stats, centres = cv2.connectedComponentsWithStats(mask, connectivity=8)
+
+    def gap(cx, b):
+        return max(b[0] - cx, 0.0, cx - b[2])
+
+    keep = []
+    for i in range(1, n):
+        x, y, w, hh, area = stats[i]
+        if ((x == 0 and X0 > 0) or (y == 0 and Y0 > 0) or
+                (x + w == X1 - X0 and X1 < W) or (y + hh == Y1 - Y0 and Y1 < H)):
+            continue
+        if area >= 0.8 * w * hh and w >= 0.6 * h and hh >= 0.6 * h:
+            continue
+        cx, cy = centres[i][0] + X0, centres[i][1] + Y0
+        if not y0 <= cy <= y1:
+            continue
+        d = gap(cx, box)
+        if d > reach or any(gap(cx, o) < d for o in others):
+            continue
+        keep.append(i)
+    if not keep:
+        return None
+    left = min(stats[i, 0] for i in keep)
+    top = min(stats[i, 1] for i in keep)
+    right = max(stats[i, 0] + stats[i, 2] for i in keep)
+    bottom = max(stats[i, 1] + stats[i, 3] for i in keep)
+    return (X0 + int(left), Y0 + int(top), X0 + int(right), Y0 + int(bottom))
+
+
+REACH = 0.6   # of a character's width: how far outside its box a word's glyph may lie
+
+
+def pp_words(source):
+    """[(word, score, reader box, snapped box or None)] for every PP-OCRv6 word."""
+    out = []
+    for text, chars in pp_lines(source):
+        words, separators = split_line(text, chars)
+        boxes = [b for _, _, b in words] + separators
+        for i, (word, score, box) in enumerate(words):
+            others = boxes[:i] + boxes[i + 1:]
+            reach = REACH * (box[2] - box[0]) / max(1, len(word))
+            out.append((word, score, box, snap(source, box, others, reach)))
+    return out
+
+
+def keep_best(found):
+    """Plausible words, most confident first, one per place."""
+    kept = []
+    for word in sorted(found, key=lambda w: -w.conf):
+        if plausible(word) and not any(iou(word.box, k.box) > 0.3 for k in kept):
+            kept.append(word)
+    return kept
+
+
+def read_pp(source):
+    """PP-OCRv6 words, split at spaces and separators, boxes snapped to glyphs."""
+    return keep_best([Word(text, 100.0 * score, tight, "ppv6")
+                      for text, score, _, tight in pp_words(source) if tight is not None])
