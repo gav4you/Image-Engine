@@ -20,7 +20,7 @@ You need Python 3.12 or later, Chrome or Chromium, and Tesseract 5
 python -m pip install -r generator/requirements.txt
 python -m unittest discover -s generator -v
 python generator/run_all.py [--reader ppocr]   # all four references + prototypes
-python generator/build.py DESIGN.webp --out DIR [--title TEXT] [--holdout] [--reader ppocr]
+python generator/build.py DESIGN.webp --out DIR [--title TEXT] [--holdout] [--reader ppocr] [--stock-fonts]
 python generator/evaluate.py PAGE.html REFERENCE.webp [--ocr]
 python generator/ocrbench.py OUT.json --synthetic 22 [PAGE.html ...]   # text readers
 ```
@@ -29,7 +29,9 @@ python generator/ocrbench.py OUT.json --synthetic 22 [PAGE.html ...]   # text re
 or `ppocr`, PP-OCRv6 through RapidOCR. The requirements install RapidOCR
 3.10.1, whose wheel carries the PP-OCRv6 small models, and onnxruntime to
 run them on the CPU, so nothing is downloaded at build time. Scoring always
-reads with Tesseract, whichever reader built the page.
+reads with Tesseract, whichever reader built the page. `--stock-fonts`
+keeps IESans as it is instead of rebuilding the design's lettering (step 7
+below).
 
 `run_all.py` writes one folder per design to `visual-results/generator/`.
 Each folder holds `index.html`, `render.png`, `plate.png` (text removed),
@@ -62,7 +64,11 @@ drawing it in the same headless Chrome that scores the page.
    ink component goes to the nearest word or separator on its line, and a
    word keeps those within 0.6 of a character's width of its box. Either
    way, each word's glyph mask, ink box, ink colour and background colour
-   are measured from pixels.
+   are measured from pixels. A glyph mask is made of whole connected glyph
+   components: one that is mostly inside the word's box is taken whole, so
+   a comma's tail below the box goes too, and one that is mostly outside,
+   such as an unread period or a neighbour's edge, stays. "&" and "+" read
+   between two words of the same height on one line are kept as words.
 2. **Verify words** (`textfit.py`). Each word is drawn with canvas
    `fillText` and correlated with the design's own glyph coverage. Icons read
    as text ("eee" from a dot grid, "B" from a notes icon, "afl]" from a bar
@@ -81,8 +87,11 @@ drawing it in the same headless Chrome that scores the page.
    the same surface join the strip. Containers nest by containment.
 5. **Find images.** The containers are rendered and the residual against
    the plate marks pictorial regions. Inside containers only textured residue
-   counts. Regions merge only when the union adds little empty area, then
-   reach across the edge band to the nearest container edge. Each region is a
+   counts. Regions merge only when the union adds little empty area. Each
+   side then reaches across the edge band, up to 7px, to the edge it faces:
+   the near edge of a box beyond it, the frame, or a side of the box that
+   holds it. Boxes beside the region and cards lying on top of it do not
+   count. This runs again once patch boxes are added. Each region is a
    lossless WebP crop of the plate.
 6. **Fit text.** Canvas metrics at 100px give size, letter spacing, word
    spacing, pen position and baseline analytically. Size and baseline are
@@ -96,8 +105,43 @@ drawing it in the same headless Chrome that scores the page.
    Whole-page renders then refine all lines at once: ±1px offsets, ±4% size,
    letter spacing and half-pixel moves. Words are placed from their boxes
    again after every change, so a size change cannot push them into each
-   other.
-7. **Write the page** (`emit.py`). Every element is absolutely positioned
+   other. Then every word gets its own fine move. The page is drawn without
+   text, with only the odd words and with only the even words of each line.
+   Each word is cut from its render and laid over the other render. The
+   search tries moves Chrome can draw: 1/8px steps across, whole pixels
+   down (Chrome snaps text to whole pixels vertically, even under
+   transforms), and ±3% size about the word's centre, keeping its baseline.
+   A move is kept only if the word's own window improves once all moves are
+   drawn together. Two rounds run.
+7. **Rebuild the lettering** (`typeface.py`). An image model drew the
+   pictures' text: Lato-like, but not any real font. Each letter it drew is
+   a sample of the typeface it had in mind. The page's characters are read
+   back from the browser with their pen positions, baselines, sizes and
+   weights. The picture's ink coverage around each one (alpha against the
+   plate) is averaged per character and weight on a grid in font units.
+   Each sample is first registered to the running average (1/8px steps
+   across, 1/4px down), and samples that still disagree by 2.5 times the
+   median are dropped. Each average is traced at half coverage. The IESans
+   glyph is first laid on the average where it overlaps best, up to about
+   2px away: a letter drawn once keeps the picture's offset from the page's
+   pen. Only parts lying at least a quarter on that glyph are kept, because
+   ink beside it belongs to a neighbour, and specks under 5% of the largest
+   part go too. The traced outline replaces the IESans one. Advance widths,
+   kerning and all other glyphs stay, so the layout does not move, and the
+   text stays live DOM text. Large characters (12px or more) count even
+   when they appear only once.
+
+   A rebuilt glyph must still be its character. It is rejected, and the
+   character keeps IESans, when it overlaps the IESans glyph by less than
+   0.4 (intersection over union), has a different number of parts, has
+   less than half or more than twice its area, or comes from two or three
+   samples that disagree (median registered error above 0.02). The checks
+   turn down 4–8% of the characters on a page. Without them, in Teacher's
+   "24" the picture's letters sit closer together than the page's, so the
+   "2" was averaged from the picture's "4" and the "4" from the chevron
+   beside it, and "Grading" read "Cırading" because the "G" took in the
+   next letter's stem. Text recall on Teacher fell from 93.9% to 91.1%.
+8. **Write the page** (`emit.py`). Every element is absolutely positioned
    inside its innermost container, so the DOM nests like the design. Text
    paints above images and boxes. Each word is a span at its own offset;
    the spaces stay in the text, so a line still selects and copies as one
@@ -107,6 +151,9 @@ Fonts are Lato 2.015 subsets renamed **IESans**, because Lato has a Reserved
 Font Name under the OFL. `fonts/build_fonts.py` rebuilds them from the system
 Lato. See `fonts/OFL.txt` for the licence. Embedded fonts keep scores
 reproducible: with system fonts the same page drifted by up to 1.28 MAE.
+The rebuilt fonts of step 7 are modified IESans, named **IEPage** in their
+name tables, with IESans's copyright notice and the same licence. The page's
+CSS still calls them IESans, and a CSS comment marks each rebuilt face.
 
 ## Scoring contract
 
@@ -146,13 +193,17 @@ byte-identical to the ones built here.
   `elementsFromPoint` on a 4px grid, so any page can be scored this way.
 - **Text recall:** share of the reference's OCR words that the render's OCR
   finds with the same text at an overlapping place (IoU ≥ 0.3). It always
-  uses the two-pass OCR it was defined with.
+  uses the two-pass OCR it was defined with. Its word filter now keeps "&"
+  and "+" read between two words of a line (see step 1 under *How it
+  works*), so they count too; that moved earlier pages' recall by up to 0.3
+  points.
 - **Word scores after Design2Code** ([Si et al. 2024](https://arxiv.org/abs/2403.03163),
   reimplemented from the paper). The OCR words of the
   reference and of the render are paired one-to-one with the
   Jonker-Volgenant algorithm (scipy's `linear_sum_assignment`). Pairs need a
-  character Dice similarity of at least 0.5 and centres within 10% of the
-  page width, and the nearer word wins among repeats.
+  text similarity of at least 0.5 (difflib's `SequenceMatcher` ratio, the
+  measure Design2Code uses) and centres within 10% of the page width, and
+  the nearer word wins among repeats. A word may also stay unpaired.
   - **Matched text area:** the paired words' ink area over all words' ink
     area, on both sides. Design2Code calls this Block-Match.
   - **Text offset:** the mean centre offset of paired words in pixels, the
@@ -163,36 +214,47 @@ byte-identical to the ones built here.
   In the paper's human study, Block-Match, Position and Color each predicted
   which page people preferred (logistic coefficients 0.74, 0.76 and 0.35).
   Text similarity did not (−0.35), so it is reported only in `report.json`
-  as `text_dice`.
+  as `text_similarity`.
+
+  Two fixes in this round changed these scores, so the table's word scores
+  are not comparable with those of earlier commits. Without the unpaired
+  option, the assignment had to give every word a partner. One word with no
+  good partner then pushed a chain of others onto far, wrong ones, which
+  raised Staff's offset from 0.88 to 7.58 px in one run. The similarity was
+  a bag-of-letters Dice, which rated "Progress" and "3of5courses" 0.53
+  alike; one such pair 137px apart moved Student's mean offset by 0.75px.
+  The mean offset is still sensitive to single OCR slips: in one Staff run,
+  the render's OCR read "Communications" with its neighbour as one wide
+  word, 56px off centre, which alone added 0.3px.
 
 ## Results
 
 Measured 2026-12-21 in headless Chrome for Testing 158.0.8127.88. Other
 tools: Playwright 1.55.0, Tesseract 5.3.4, Python 3.13, viewport 1536×864 at
-1×. The source is this branch on top of `test/image-roundtrip` at 91ed03c.
+1×. The source is this branch on top of `test/image-roundtrip` at 789f185.
 The references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 
 | Page | Kind | MAE | Raster coverage | Text recall | Matched text area | Text offset | Text colour ΔE00 | DOM text chars |
 |---|---|---|---|---|---|---|---|---|
-| Student `21320(7).webp` | generated | **5.703** | 29.5% | **89.2%** | 95.8% | **0.67 px** | **2.20** | 945 |
-| Teacher `21325(7).webp` | generated | **6.710** | 29.8% | **93.8%** | 94.0% | **0.69 px** | **2.38** | 1186 |
-| Rabbi `21326(1).webp` | engine test artifact (holdout) | **5.512** | 32.4% | **94.5%** | 93.8% | **0.82 px** | **2.07** | 878 |
-| Staff `21327(1).webp` | engine test artifact (holdout) | **6.505** | 31.6% | **87.0%** | 95.5% | **0.83 px** | **2.31** | 1310 |
-| Student v25 | hand-made prototype | 19.535 | 7.3% | 48.4% | 94.0% | 14.48 px | 4.91 | 1081 |
-| Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.6% | 94.4% | 13.46 px | 5.11 | 1284 |
+| Student `21320(7).webp` | generated | **4.193** | 29.0% | **88.8%** | 95.9% | **0.52 px** | **2.07** | 947 |
+| Teacher `21325(7).webp` | generated | **5.320** | 28.7% | **96.3%** | 98.6% | **0.54 px** | **2.06** | 1190 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.693** | 31.0% | **96.5%** | 94.6% | **0.52 px** | **1.84** | 878 |
+| Staff `21327(1).webp` | engine test artifact (holdout) | **5.078** | 29.7% | **92.4%** | 94.9% | **1.12 px** | **2.28** | 1313 |
+| Student v25 | hand-made prototype | 19.535 | 7.3% | 48.0% | 93.7% | 14.12 px | 4.60 | 1081 |
+| Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.1% | 94.4% | 13.44 px | 5.10 | 1284 |
 
 The word scores (see the scoring contract) agree with MAE and text recall.
 The generated pages' words sit under a pixel from the reference's words and
 differ in colour by about 2 ΔE00. The prototypes' words are 13–15 px away
 and about 5 ΔE00 off. Matched text area hardly separates the pages
-(94–96%): it counts a word as matched anywhere within 154 px, and the
+(94–99%): it counts a word as matched anywhere within 154 px, and the
 prototypes carry nearly the same words in roughly the same places.
 
 The CI run on the hosted ubuntu-24.04 runner uses the same Chrome build
 (158.0.8127.88), Tesseract and Python packages, with Python 3.12. Since the
-text rendering was pinned (b870b65), it builds the four pages byte for byte
-as here and scores them exactly as in the table above. Its prototype scores
-are 19.531 and 26.222.
+text rendering was pinned (b870b65), it has built the pages byte for byte
+as here and scored them exactly as here. Its prototype scores were 19.531
+and 26.222.
 
 Before the pin, the runner drew text its own way (see below). Before the
 weight change (67e386c), after it (6030f0f) and after the word step
@@ -220,21 +282,78 @@ such differences.
 
 The `visual/` optimiser's best CSS refinements of the prototypes score
 15.99 (Student) and 20.14 (Teacher). On the two roles with prototypes, the
-generated pages have 3.4 to 3.9 times lower MAE and 1.8 to 2.9 times the
-text recall. The holdouts score in the same range as Student and Teacher.
-Up to the weight step described below, the method was tuned on those two
-pages only.
+generated pages have 4.7 and 4.9 times lower MAE than the prototypes and
+1.9 and 3.0 times their text recall. The holdouts score in the same range
+as Student and Teacher. Up to the weight step described below, the method
+was tuned on those two pages only; see the next section for what was
+looked at on the holdouts since.
 
 The cost is raster coverage. About 30% of each generated frame is image,
 against 7% and 23% for the prototypes. The hero photograph alone is about
 25% of the frame. The rest is course thumbnails, avatars and icons.
 
-A page builds in 21–26 s: OCR 2–4 s, segmentation 3 s, images 0.5 s, text
-fitting 9–11 s and evaluation 5–8 s. Each page is 0.9–1.0 MB because the
-images are lossless and the fonts are embedded. A page has 27–43 containers,
-78–131 images and 74–119 text elements.
+A page builds in 32–40 s: OCR 2–3 s, segmentation 2.5–3 s, images 0.5 s,
+text fitting 9–10 s, word moves 5–6 s, rebuilding the lettering 8–11 s and
+evaluation 5–8 s. Each page is 0.85–0.95 MB because the images are lossless
+and the fonts are embedded. A page has 29–39 containers, 67–126 images and
+74–116 text elements.
 
-### What changed the score during this R&D (Student)
+Splitting each page's error by region shows where the rest of the MAE is.
+Text pixels (where either the render's or the picture's letters differ from
+the background, grown by 1px) carry 2.37, 2.88, 2.14 and 3.27 of the four
+pages' MAE: 54–64% of it. The 3px bands along box edges carry 0.50–1.04,
+images 0.23–0.49 and everything else 0.75–1.17. Of the text error, 0.06–0.23
+lies where the picture has letters and the page has none: words that were
+not read, or were read and then dropped.
+
+### What changed the score in this round
+
+| Step | Student | Teacher | Rabbi | Staff |
+|---|---|---|---|---|
+| Start: PR #2 as merged (8814bcb) | 5.703 / 89.3% | 6.710 / 93.5% | 5.512 / 94.5% | 6.505 / 87.1% |
+| Per-word moves, connected glyph masks, in-line "&" and "+" | 5.155 / 92.9% | 6.155 / 93.9% | 5.123 / 94.5% | 5.880 / 90.0% |
+| Image sides meet only the edges they face, again after patches | 4.947 / 92.3% | 6.146 / 93.9% | 4.414 / 95.2% | 5.835 / 89.5% |
+| Rebuilt lettering | 4.110 / 89.3% | 5.233 / 91.1% | 3.645 / 96.5% | 4.965 / 89.5% |
+| Broken rebuilt glyphs rejected | **4.193** / 88.8% | **5.320** / 96.3% | **3.693** / 96.5% | **5.078** / 92.4% |
+
+Each cell is MAE / text recall. The start row's recall is rescored with the
+in-line "&" counted, which changes it by up to 0.3 points from the table at
+91ed03c. Over the round MAE fell by 1.39–1.82 per page, 21–33%.
+
+Taken apart, the per-word moves did nearly all of the second row's gain.
+The moves alone, with the old masks, gave 5.067, 6.180, 5.052 and 5.850. The
+new masks alone gave 5.728, 6.870, 5.601 and 6.631, slightly worse, but they
+were kept because they take whole glyphs (a comma's tail was left in the
+photo before) and lower Student's raster coverage by 2.2 points with the
+moves.
+
+The edge rule fixed gaps between photos and the cards around them. Its
+first version let a side walk on from one edge to the next. Teacher's
+course thumbnail grew out of its card and under the card's fill (Teacher
+6.155 → 6.462), so a side that already lies on an edge it faces now stays.
+
+The rebuilt lettering lowered MAE by 0.77–0.91 on every page, but text
+recall fell by 3.0 and 2.8 points on Student and Teacher. Looking at the
+lost words showed broken glyphs (see step 7 under *How it works*): Teacher's
+"24", "2" and "Grading" no longer read. The checks that reject such glyphs
+turn down 16, 21, 7 and 17 of the 197–253 characters on Student, Teacher,
+Rabbi and Staff. They cost 0.05–0.11 MAE and raised recall by 5.2 points on
+Teacher and 2.9 on Staff; Student's moved by −0.5 and Rabbi's held. A glyph that draws a "4" for the
+text "2" is wrong whatever it does to MAE. Some rejected glyphs are sound:
+the pictures' "M" has upright legs, unlike IESans's, and overlaps it by
+only 0.38–0.52, so it keeps IESans in a few weights. Of Student's lost
+words, "has" was the logo on a photographed mug and "Q", "Y", "GF" and
+"a5" were icons; "topics" and "service" sit next to dots left in the
+plate, which were there before the lettering step.
+
+None of these steps is a clean holdout result. The gap between Rabbi's
+photo and its cards was found on Rabbi, which is how the third row's rule
+came about. The lettering's settings were swept on Student and Teacher
+only, but the step was built after looking at all four pages' errors. The
+glyph checks were designed on Teacher, and their limits (overlap 0.4 or
+0.5, disagreement 0.02) were chosen by scores on all four pages.
+
+### What changed the score in earlier rounds (Student)
 
 | Step | MAE | Raster |
 |---|---|---|
@@ -411,12 +530,16 @@ PP-OCRv6 reads Latin-script languages, Chinese and Japanese, but not Hebrew.
   low, for example Teacher's "2h", "4h", "6h", "18" and "AM". It stays in
   the picture (a raster) instead of becoming text. A word next to such a
   remnant can run into it: Teacher's "11:00" now reads "11:00AM".
-- **The lettering is approximate.** The pictures have no real font. Each
-  word now sits on its own box, but glyph shapes and the spacing inside
-  words still differ, so letter-level error remains in every line. Text is
-  still about two thirds of each page's MAE. Its lowercase is also smaller
-  than the pictures' at the same overall height, so bold headings need
-  IESans Black (900) to carry the same ink.
+- **The lettering is still approximate.** Rebuilt glyphs follow the
+  pictures' letters, but each character and weight gets one shape for all
+  sizes, a character drawn once keeps that one drawing's offset, and
+  characters that are not on the page or fail the glyph checks keep IESans.
+  Advance widths are IESans's, so the spacing inside words still differs.
+  Text is 54–64% of each page's remaining MAE.
+- **An icon inside a word's box is erased and the word stretched over it.**
+  Tesseract reads Teacher's "24 >" as "24" with a box over the chevron. The
+  chevron is taken out of the background as part of the word, and "24" is
+  spread across the box, drawn as "2 4".
 - **Heavy headings can have touching letters.** IESans Bold and Black are
   wider than the pictures' bold lettering, so the fit tightens letter
   spacing, down to its limit of −0.12em, and some letters touch. OCR then misses a few
@@ -433,7 +556,11 @@ PP-OCRv6 reads Latin-script languages, Chinese and Japanese, but not Hebrew.
   merge or split containers. With the PP-OCRv6 reader, Student's three
   lower cards became one gradient box.
 - **Soft shadows are rarely fitted.** Most cards get none, and the halo is
-  left as page colour or picked up by a nearby image.
+  left as page colour or picked up by a nearby image. Teacher's tab row
+  casts a shadow band (y 338–363) that costs about 0.4 MAE.
+- **The word-offset score is sensitive to single OCR slips.** One wide
+  merged word in the render's reading can move a page's mean offset by
+  0.3px (see the scoring contract).
 - **Icons are images**, not SVG or an icon font, and photos are lossless
   crops, so pages are large (~0.9 MB).
 - **The layout is fixed.** Absolute positions at 1536×864 reproduce the
@@ -446,43 +573,54 @@ PP-OCRv6 reads Latin-script languages, Chinese and Japanese, but not Hebrew.
 
 ## Ideas from other projects
 
-Two web surveys on 2026-12-21 looked for the most used open projects in
+Three web surveys on 2026-12-21 looked for the most used open projects in
 these areas:
 
 - screenshot-to-code generators and their benchmarks
-- UI screen parsing
+- UI screen parsing and page layout
 - OCR engines
 - inpainting
 - raster-to-vector tracing
 - image-comparison metrics
 
-No code was copied. Two ideas are in this branch:
+No code was copied. Three ideas are in this branch:
 
 - **Per-character boxes** from [RapidOCR](https://github.com/RapidAI/RapidOCR)
   (Apache-2.0): the `--reader ppocr` path.
 - **Word scores** from the [Design2Code](https://arxiv.org/abs/2403.03163)
   benchmark, reimplemented from the paper: matched text area, text offset and
-  text colour ΔE00.
+  text colour ΔE00, with difflib's similarity as the paper uses.
+- **Fonts written with [fontTools](https://github.com/fonttools/fonttools)**
+  (MIT) for the rebuilt lettering. The rebuilding method is this project's
+  own.
 
-Candidates for next steps, most useful first. Each licence must be checked
-before adoption:
+Candidates for next steps, most useful first. The licences below are as the
+surveys reported them; each must be checked before adoption:
 
 1. **A photo inpainting model.** [MI-GAN](https://github.com/Picsart-AI-Research/MI-GAN)
-   offers a pre-generated ONNX pipeline; [LaMa](https://github.com/advimman/lama)
-   is larger. Either would let text over the hero photo become live text
-   without Telea's smear. Telea would stay for flat surfaces.
-2. **Flex layout from the container tree.** LayoutCoder (ISSTA 2025)
-   projects element boxes onto both axes and splits at the widest gaps into
-   nested rows and columns, without an LLM. That would address the fixed
-   layout.
-3. **Icons as SVG.** [vtracer](https://github.com/visioncortex/vtracer) 1.0
+   (MIT code and weights) offers a 28 MB ONNX pipeline; OpenCV Zoo's
+   [LaMa](https://github.com/advimman/lama) export is 93 MB (Apache-2.0).
+   Either would let text over the hero photo become live text without
+   Telea's smear. Telea would stay for flat surfaces. Both were trained on
+   Places2, whose terms were not checked. Neither has been downloaded.
+2. **Flex layout from the container tree.** LayoutCoder (ISSTA 2025,
+   Apache-2.0) projects element boxes onto both axes and splits at the
+   widest gaps into nested rows and columns (recursive XY-cut), without an
+   LLM. Figma-Context-MCP (MIT) has rules for turning such groups into flex
+   rows, columns and gaps. That would address the fixed layout.
+3. **Grouping boxes into lists and cards.** UIED and GUI-Perceptual-Grouping
+   (both Apache-2.0) merge UI elements with Gestalt rules, which would give
+   repeated cards one shared structure.
+4. **Icons as SVG.** [vtracer](https://github.com/visioncortex/vtracer) 1.0
    traces bitmaps from Python (`convert_pixels`). Matching icons against open
    icon sets first would give exact shapes, and pages would shrink.
-4. **Hebrew.** PP-OCRv6 does not read it, but Tesseract's `heb` and
+   OmniParser's icon detector (MIT) ships only as TorchScript, which this
+   project does not load (ONNX or safetensors only).
+5. **Hebrew.** PP-OCRv6 does not read it, but Tesseract's `heb` and
    `script/Hebrew` models do. Lines in Hebrew script could go to Tesseract.
-5. **A perceptual score** next to MAE, such as
+6. **A perceptual score** next to MAE, such as
    [NVIDIA FLIP](https://github.com/NVlabs/flip).
-6. **Voting across readers.** Pair words across Tesseract, PP-OCRv6 and a
+7. **Voting across readers.** Pair words across Tesseract, PP-OCRv6 and a
    third recogniser, then vote per character.
 
 Set aside:
@@ -491,6 +629,8 @@ Set aside:
   they need a cloud model.
 - Vision-language OCR models: the surveyed ones are slow without a GPU.
 - Detectors built on Ultralytics YOLOv8: AGPL-3.0.
+- The FcF, MAT and DeepFill inpainting models: the surveys found
+  non-commercial terms on their weights.
 
 ## Files
 
@@ -500,7 +640,8 @@ Set aside:
 | `run_all.py` | all references, prototype scores, summary, regression limits |
 | `ocr.py` | Tesseract passes, PP-OCRv6 reader (separator split, glyph snapping), plausibility filter, glyph measurement, line grouping |
 | `segment.py` | plate, components, fills, shapes, snapping, growth, shadows, image regions |
-| `textfit.py` | canvas metrics, word verification, analytic text fit, render refinement |
+| `textfit.py` | canvas metrics, word verification, analytic text fit, render refinement, per-word moves |
+| `typeface.py` | the design's lettering rebuilt as fonts: glyph samples, registration, tracing, glyph checks |
 | `emit.py` | nested absolutely positioned HTML with embedded fonts and images, per-word placement |
 | `render.py` | headless Chrome under the capture contract |
 | `evaluate.py` | MAE, raster coverage, text recall, Design2Code-style word scores (CIEDE2000) |

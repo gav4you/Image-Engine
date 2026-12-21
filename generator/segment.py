@@ -991,20 +991,38 @@ def merge_boxes(boxes, gap=3, owner=None):
 
 
 def reach_edges(boxes, containers, shape, reach=7):
-    """Extend raster sides across the edge band to a nearby container or frame edge.
+    """Extend raster sides across the edge band to the edge they should meet.
 
     Raster seeds skip the band around container outlines, so a photo that
     meets a header ends a few pixels short of it and the page shows through.
+    A side may meet only an edge it faces: the near edge of a container
+    beyond it (whose columns or rows overlap it), the frame, or a side of the
+    container that holds the raster. Boxes beside the raster do not count (a
+    sliver 300px away once stopped course photos 3px short of their cards),
+    nor do cards lying on top of it (their bottoms stopped a header photo
+    above its true edge). A side already on such an edge stays, so a second
+    call (after patches are added) cannot walk it on to the next edge, and a
+    raster never grows out of its holder, where it would be painted under
+    the holder's fill.
     """
     h, w = shape[:2]
-    xs = {0, w} | {v for c in containers for v in (c.box[0], c.box[2])}
-    ys = {0, h} | {v for c in containers for v in (c.box[1], c.box[3])}
     out = []
-    for x0, y0, x1, y1 in boxes:
-        left = [v for v in xs if x0 - reach <= v < x0]
-        right = [v for v in xs if x1 < v <= x1 + reach]
-        top = [v for v in ys if y0 - reach <= v < y0]
-        bottom = [v for v in ys if y1 < v <= y1 + reach]
+    for box in boxes:
+        x0, y0, x1, y1 = box
+        holders = [c.box for c in containers if c.box[0] <= x0 and c.box[1] <= y0
+                   and x1 <= c.box[2] and y1 <= c.box[3]]
+        lx0, ly0, lx1, ly1 = min(holders, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]),
+                                 default=(0, 0, w, h))
+        cols = [c.box for c in containers if min(x1, c.box[2]) > max(x0, c.box[0])]
+        rows = [c.box for c in containers if min(y1, c.box[3]) > max(y0, c.box[1])]
+        tops = {0, ly0} | {b[3] for b in cols if b[3] <= y0 + 1}
+        bottoms = {h, ly1} | {b[1] for b in cols if b[1] >= y1 - 1}
+        lefts = {0, lx0} | {b[2] for b in rows if b[2] <= x0 + 1}
+        rights = {w, lx1} | {b[0] for b in rows if b[0] >= x1 - 1}
+        left = [v for v in lefts if max(x0 - reach, lx0) <= v < x0 and x0 not in lefts]
+        right = [v for v in rights if x1 < v <= min(x1 + reach, lx1) and x1 not in rights]
+        top = [v for v in tops if max(y0 - reach, ly0) <= v < y0 and y0 not in tops]
+        bottom = [v for v in bottoms if y1 < v <= min(y1 + reach, ly1) and y1 not in bottoms]
         out.append((max(left) if left else x0, max(top) if top else y0,
                     min(right) if right else x1, min(bottom) if bottom else y1))
     return out

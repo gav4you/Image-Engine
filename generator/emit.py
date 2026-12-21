@@ -48,6 +48,8 @@ class Text:
     parent: object = None
     words: list = field(default_factory=list)
     spans: list = field(default_factory=list)    # per word, see textfit.word_spans
+    nudges: list = field(default_factory=list)   # per word (dx, dy, scale), see textfit.nudge_words
+    em_ascent: float = 0.0        # the font's layout ascent per px of size
 
     @property
     def text(self):
@@ -96,11 +98,20 @@ def px(v):
     return f"{v:.2f}".rstrip("0").rstrip(".") + "px"
 
 
-def font_faces(weights):
+def font_faces(weights, fonts=None):
+    """@font-face rules for the IESans weights; `fonts` replaces some with rebuilt ones.
+
+    A rebuilt font (typeface.rebuild) is IESans with this design's lettering
+    traced in and the same metrics; it keeps the family name IESans in the
+    page's CSS so nothing else changes, while its own name table says IEPage.
+    """
+    fonts = fonts or {}
     rules = []
     for w in sorted(set(weights)):
-        data = base64.b64encode((FONTS / f"IESans-{w}.woff2").read_bytes()).decode()
-        rules.append('@font-face{font-family:"IESans";font-style:normal;'
+        raw = fonts[w] if w in fonts else (FONTS / f"IESans-{w}.woff2").read_bytes()
+        data = base64.b64encode(raw).decode()
+        note = "/* this design's lettering, rebuilt by generator/typeface.py */" if w in fonts else ""
+        rules.append(f'{note}@font-face{{font-family:"IESans";font-style:normal;'
                      f'font-weight:{w};src:url(data:font/woff2;base64,{data}) format("woff2");}}')
     return "\n".join(rules)
 
@@ -156,15 +167,17 @@ WORD_GAP = 0.25      # em; least ink gap between words, about a space in the lin
 
 
 def word_places(t):
-    """Per word: (pen offset from the line's left, letter spacing).
+    """Per word: (pen offset from the line's left, letter spacing, size, dy).
 
     Each word is centred on its ink box in the design. Its letter spacing
     may move a little from the line's towards the design's width, and a
     word that would come nearer its neighbour than a space is moved right,
-    so the words still read as words.
+    so the words still read as words. A word's nudge (textfit.nudge_words)
+    then scales it about its centre and moves it by dx and whole-pixel dy.
     """
     out, right = [], None
-    for centre, width, over, ink, n in t.spans:
+    nudges = t.nudges or [(0.0, 0, 1.0)] * len(t.spans)
+    for (centre, width, over, ink, n), (dx, dy, scale) in zip(t.spans, nudges):
         letter = t.letter
         if n >= 2:
             want = (width - t.size * ink / 100) / (n - 1)
@@ -174,7 +187,8 @@ def word_places(t):
         if right is not None:
             left = max(left, right + WORD_GAP * t.size)
         right = left + drawn
-        out.append((left + over * t.size / 100, letter))
+        left += drawn * (1 - scale) / 2 + dx
+        out.append((left + over * t.size * scale / 100, letter * scale, t.size * scale, dy))
     return out
 
 
@@ -189,9 +203,16 @@ def words_html(t, style, depth):
     style.append(f"color:{rgb(base)}")
     colours = [c for text, c in t.runs for _ in text.split(" ")]
     last = len(t.words) - 1
+    em_ascent = t.em_ascent or t.ascent / max(t.size, 1e-6)
     parts = []
-    for i, (w, (dx, letter), c) in enumerate(zip(t.words, word_places(t), colours)):
+    for i, (w, (dx, letter, size, dy), c) in enumerate(zip(t.words, word_places(t), colours)):
         st = [f"left:{px(dx)}"]
+        if abs(size - t.size) >= 0.005:
+            # Chrome rounds the ascent of line-height: normal; keep the baseline.
+            st.append(f"font-size:{px(size)}")
+            dy += t.ascent - round(em_ascent * size)
+        if dy:
+            st.append(f"top:{dy}px")
         if abs(letter) >= 0.01:
             st.append(f"letter-spacing:{px(letter)}")
         if c != base:
@@ -208,10 +229,10 @@ def children_html(rasters, containers, texts, depth):
     return "".join(out)
 
 
-def document(background, roots, rasters, texts, title="Generated page", weights=None):
+def document(background, roots, rasters, texts, title="Generated page", weights=None, fonts=None):
     top_rasters, top_texts = attach(roots, rasters, texts)
     weights = weights or sorted({t.weight for t in texts}) or [400]
-    css = f"""{font_faces(weights)}
+    css = f"""{font_faces(weights, fonts)}
 html,body{{margin:0;padding:0}}
 body{{position:relative;width:1536px;height:864px;overflow:hidden;background:{background};
 font-family:IESans,sans-serif}}

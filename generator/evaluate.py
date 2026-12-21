@@ -21,12 +21,13 @@ Metrics, all measured in the capture contract of render.py:
   text_offset_px     mean centre offset of paired words, the larger of x and y
                      (their Position, in pixels)
   text_color_de      mean CIEDE2000 between paired words' ink colours (Color)
-  text_dice          mean character-level Dice similarity of paired words.
+  text_similarity    mean text similarity of paired words (difflib's
+                     SequenceMatcher ratio, as Design2Code uses).
 """
 import argparse
 import json
 import sys
-from collections import Counter
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import numpy as np
@@ -138,36 +139,54 @@ def ciede2000(lab1, lab2):
     return np.sqrt((dl / sl) ** 2 + (dc / sc) ** 2 + (dhh / sh) ** 2 + rt * (dc / sc) * (dhh / sh))
 
 
-def dice(a, b):
-    """Character-level Sorensen-Dice similarity, ignoring case."""
-    a, b = Counter(a.lower()), Counter(b.lower())
-    total = sum(a.values()) + sum(b.values())
-    return 2 * sum((a & b).values()) / total if total else 1.0
+def text_similarity(a, b):
+    """Order-aware similarity of two words, ignoring case (Design2Code's measure).
+
+    difflib's ratio counts matching runs in order. A bag-of-letters measure
+    was too loose: it rated "Progress" and "3of5courses" 0.53 alike, so they
+    paired 137px apart and one false pair moved the mean offset by 0.75px.
+    """
+    if not a and not b:
+        return 1.0
+    return SequenceMatcher(None, a.lower(), b.lower(), autojunk=False).ratio()
+
+
+UNPAIRED = 0.75   # assignment cost of leaving a word unpaired; any allowed pair costs < 2x this
+FORBIDDEN = 1e6
 
 
 def text_match(reference_words, found, reach=0.1, least=0.5):
     """Design2Code-style scores over OCR words paired one-to-one.
 
-    Words pair when their texts are at least `least` alike (Dice) and their
+    Words pair when their texts are at least `least` alike and their
     centres lie within `reach` of the page width; the pairing maximises text
-    similarity, with distance breaking ties among repeated words.
+    similarity, with distance breaking ties among repeated words. Every word
+    may also stay unpaired at cost UNPAIRED. Without that option the
+    assignment must give every word a partner, and one word with no good
+    partner pushes a chain of others onto far, wrong ones ("Support" with
+    "participants," 152px away).
     """
     from scipy.optimize import linear_sum_assignment
     out = dict(text_matched_area=0.0, text_offset_px=None, text_color_de=None,
-               text_dice=None, text_pairs=0)
+               text_similarity=None, text_pairs=0)
     if not reference_words or not found:
         return out
     limit = reach * SIZE[0]
     rc = np.array([((w.ink[0] + w.ink[2]) / 2, (w.ink[1] + w.ink[3]) / 2) for w in reference_words])
     fc = np.array([((w.ink[0] + w.ink[2]) / 2, (w.ink[1] + w.ink[3]) / 2) for w in found])
     dist = np.abs(rc[:, None, :] - fc[None, :, :]).max(axis=2)
-    cost = np.full(dist.shape, 1e6)
+    n, m = dist.shape
+    cost = np.full((n + m, m + n), FORBIDDEN)
     sims = np.zeros(dist.shape)
     for i, j in zip(*np.nonzero(dist <= limit)):
-        sims[i, j] = dice(reference_words[i].text, found[j].text)
+        sims[i, j] = text_similarity(reference_words[i].text, found[j].text)
         if sims[i, j] >= least:
             cost[i, j] = (1 - sims[i, j]) + dist[i, j] / limit
-    pairs = [(i, j) for i, j in zip(*linear_sum_assignment(cost)) if cost[i, j] < 1e6]
+    cost[np.arange(n), m + np.arange(n)] = UNPAIRED      # reference word i unpaired
+    cost[n + np.arange(m), np.arange(m)] = UNPAIRED      # rendered word j unpaired
+    cost[n:, m:] = 0.0
+    pairs = [(i, j) for i, j in zip(*linear_sum_assignment(cost))
+             if i < n and j < m and cost[i, j] < FORBIDDEN]
     if not pairs:
         return out
 
@@ -181,7 +200,7 @@ def text_match(reference_words, found, reach=0.1, least=0.5):
     out.update(text_matched_area=round(matched / total, 4),
                text_offset_px=round(float(np.mean([dist[i, j] for i, j in pairs])), 3),
                text_color_de=round(float(np.mean(colours)), 3),
-               text_dice=round(float(np.mean([sims[i, j] for i, j in pairs])), 4),
+               text_similarity=round(float(np.mean([sims[i, j] for i, j in pairs])), 4),
                text_pairs=len(pairs))
     return out
 

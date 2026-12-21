@@ -1,6 +1,7 @@
 """Tests for the image-to-website generator.
 
-The unit tests use synthetic images and need only numpy, OpenCV and SciPy.
+The unit tests use synthetic images and need numpy, OpenCV, SciPy, Pillow and
+fontTools.
 The round-trip test renders a small known page in headless Chrome, feeds the
 screenshot to the generator and checks the rebuilt page; it is skipped when no
 browser or Tesseract is available.
@@ -14,6 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -23,6 +25,7 @@ import evaluate  # noqa: E402
 import ocr  # noqa: E402
 import segment  # noqa: E402
 import textfit  # noqa: E402
+import typeface  # noqa: E402
 
 
 def canvas(color=(238, 241, 246), size=(864, 1536)):
@@ -141,6 +144,33 @@ class RasterBoxTests(unittest.TestCase):
         out = segment.reach_edges([(250, 75, 1530, 400)], [header], (864, 1536))
         self.assertEqual(out, [(250, 70, 1536, 400)])
 
+    def test_reach_edges_stays_on_an_edge_and_inside_its_card(self):
+        # A thumbnail ending 3px above its card's bottom reaches it, and a
+        # second call (with a patch edge 7px further down) leaves it there:
+        # past the card it would be painted under the card's fill.
+        card = segment.Container((273, 363, 723, 600), segment.Fill("solid", (252, 253, 254)))
+        patch = segment.Container((250, 607, 1536, 700), segment.Fill("solid", (240, 240, 240)))
+        once = segment.reach_edges([(285, 550, 418, 597)], [card, patch], (864, 1536))
+        self.assertEqual(once, [(285, 550, 418, 600)])
+        self.assertEqual(segment.reach_edges(once, [card, patch], (864, 1536)), once)
+
+    def test_reach_edges_ignores_boxes_beside_the_raster(self):
+        # A sliver 300px to the right whose top is 3px below the photo must not
+        # stop it short of its own card, 6px below.
+        card = segment.Container((285, 739, 430, 823), segment.Fill("solid", (251, 252, 254)))
+        sliver = segment.Container((744, 736, 752, 813), segment.Fill("solid", (245, 247, 250)))
+        out = segment.reach_edges([(282, 666, 435, 733)], [card, sliver], (864, 1536))
+        self.assertEqual(out, [(282, 666, 435, 739)])
+
+    def test_reach_edges_passes_cards_lying_on_the_photo(self):
+        # White cards sit on the header photo and end at its 412th row; the
+        # photo still runs on to the box below it, 5px further down.
+        cards = [segment.Container((x, 292, x + 168, 412), segment.Fill("solid", (250, 250, 252)))
+                 for x in (280, 457, 635)]
+        body = segment.Container((250, 417, 1536, 864), segment.Fill("solid", (247, 248, 250)))
+        out = segment.reach_edges([(250, 72, 1536, 412)], cards + [body], (864, 1536))
+        self.assertEqual(out, [(250, 72, 1536, 417)])
+
 
 class TextTests(unittest.TestCase):
     class Word:
@@ -207,7 +237,8 @@ class TextTests(unittest.TestCase):
                           baseline=30, weight=400, size=size, ascent=14, box=(100, 10, 232, 30),
                           words=words, spans=spans)
             ink = []
-            for (dx, letter), w in zip(emit.word_places(t), words):
+            for (dx, letter, drawn_size, dy), w in zip(emit.word_places(t), words):
+                self.assertEqual((drawn_size, dy), (size, 0))   # no nudges yet
                 self.assertLessEqual(abs(letter - t.letter), emit.WORD_LETTER * size + 1e-9)
                 left = t.x + dx                # the test metric has no overhang
                 ink.append((left, left + size * len(w.text) / 2 + letter * (len(w.text) - 1)))
@@ -218,6 +249,44 @@ class TextTests(unittest.TestCase):
         body = html.split("<body", 1)[1]
         self.assertEqual(body.count('class="w"'), 3)
         self.assertIn("Hello world ok", re.sub(r"<[^>]+>", "", body))
+
+    def test_nudge_scales_a_word_about_its_centre_and_keeps_the_baseline(self):
+        m = self.Metrics()
+        words = [self.Word("Hello", (100, 10, 150, 30)), self.Word("world", (158, 10, 212, 30))]
+        spans = textfit.word_spans(words, dict(x=100.0, size=20.0), 400, m)
+        t = emit.Text(runs=[("Hello world", (0, 0, 0))], x=100.0, baseline=30, weight=400,
+                      size=20.0, ascent=18, box=(100, 10, 212, 30), words=words, spans=spans,
+                      em_ascent=0.9)
+        plain = emit.word_places(t)
+        t.nudges = [(0.5, -1, 1.0), (0.0, 0, 1.05)]
+        moved = emit.word_places(t)
+        self.assertAlmostEqual(moved[0][0], plain[0][0] + 0.5)
+        self.assertEqual(moved[0][3], -1)
+
+        def centre(pen, letter, size):         # the test metric: 2.5 em of ink, no overhang
+            return pen + (size * 2.5 + letter * 4) / 2
+        self.assertAlmostEqual(centre(*moved[1][:3]), centre(*plain[1][:3]), delta=1e-9)
+        self.assertAlmostEqual(moved[1][2], 21.0)
+        self.assertAlmostEqual(moved[1][1], plain[1][1] * 1.05)
+        html = emit.document("#ffffff", [], [], [t], title="T", weights=[400])
+        styles = re.findall(r'<span class="w" style="([^"]*)"', html)
+        self.assertIn("top:-1px", styles[0])
+        self.assertNotIn("font-size", styles[0])
+        self.assertIn("font-size:21px", styles[1])
+        self.assertIn("top:-1px", styles[1])   # baseline kept: 18 - round(0.9 * 21)
+
+    def test_best_nudge_finds_a_subpixel_move(self):
+        # Our glyphs sit 0.5px left of the design's and a pixel low.
+        centres = np.arange(12, 190, 16.0)
+        design = self.bars(centres, 3.0)
+        ours = np.roll(self.bars(centres - 0.5, 3.0), 1, axis=0).astype(np.float32)
+        under = np.full(design.shape + (3,), 255, np.float32)
+        ink = np.array((20, 30, 60), np.float32)
+        target = under * (1 - design[..., None]) + ink * design[..., None]
+        now, (dx, dy, scale), err = textfit.best_nudge(ours, under, ink, target, 100.0, 18.0)
+        self.assertAlmostEqual(dx, 0.5, delta=0.13)
+        self.assertEqual((dy, scale), (-1, 1.0))
+        self.assertLess(err, now / 4)
 
     def test_wordlike(self):
         self.assertTrue(textfit.wordlike("Assignments"))
@@ -247,7 +316,31 @@ def chars_of(text, x=10.0, width=10.0, top=10.0, bottom=40.0):
     return out
 
 
+class GlyphMaskTests(unittest.TestCase):
+    def test_glyph_mask_takes_whole_glyphs_the_box_holds(self):
+        img = canvas((255, 255, 255), (40, 80))
+        img[10:20, 10:30] = (30, 30, 30)       # the word, its OCR box ending at the baseline
+        img[20:23, 28:30] = (30, 30, 30)       # a comma tail reaching 3px below the box
+        img[24, :] = (30, 30, 30)              # a rule running under the whole line
+        img[17:20, 31:34] = (30, 30, 30)       # a period the reader left out of the word
+        word = ocr.Word("Torah,", 90.0, (10, 10, 30, 20), "test")
+        full = ocr.measure(word, img)
+        self.assertTrue(full[22, 28])
+        self.assertFalse(full[24, 20])
+        self.assertFalse(full[18, 31:34].any())   # left whole in the plate, not cut as a sliver
+        self.assertTrue((ocr.glyph_mask([word], img.shape) == full).all())
+
+
 class ReaderTests(unittest.TestCase):
+    def test_ampersand_counts_only_between_words_of_its_line(self):
+        torah = ocr.Word("Torah", 93, (420, 487, 462, 501), "gray")
+        character = ocr.Word("Character", 93, (484, 487, 562, 502), "gray")
+        amp = ocr.Word("&", 93, (468, 487, 479, 501), "gray")
+        self.assertTrue(ocr.between_words(amp, [torah, character]))
+        self.assertFalse(ocr.between_words(amp, [torah]))                # nothing on its right
+        icon = ocr.Word("&", 92, (440, 470, 484, 511), "gray")           # a 41px icon
+        self.assertFalse(ocr.between_words(icon, [torah, character]))
+
     def test_split_line_drops_separators(self):
         # PP-OCRv6 reads "Torah • Guidance • Community" as "Torah·Guidance· Community".
         text = "Torah·Guidance· Community"
@@ -324,10 +417,130 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(got["text_pairs"], 2)                  # "8" is not "Total"
         self.assertAlmostEqual(got["text_offset_px"], 1.5)      # offsets 1 and 2, not 99 and 102
         self.assertAlmostEqual(got["text_matched_area"], 1920 / 2640, places=4)
-        self.assertEqual(got["text_dice"], 1.0)
+        self.assertEqual(got["text_similarity"], 1.0)
         grey = float(evaluate.ciede2000(evaluate.lab((0, 0, 0)), evaluate.lab((40, 40, 40))))
         self.assertAlmostEqual(got["text_color_de"], grey / 2, places=3)
         self.assertEqual(evaluate.text_match(ref, [])["text_pairs"], 0)
+
+    def test_text_match_leaves_a_word_unpaired_rather_than_shifting_others(self):
+        # "Report" has only one allowed partner, which is another word's true
+        # one. Forced to pair every word, the assignment shifted a chain of
+        # words onto far partners; with the unpaired option it does not.
+        ref = [measured("Report", (10, 100, 70, 112)),
+               measured("Export", (150, 100, 210, 112))]
+        found = [measured("Export", (151, 100, 211, 112)),
+                 measured("Exports", (290, 100, 360, 112))]
+        got = evaluate.text_match(ref, found)
+        self.assertEqual(got["text_pairs"], 1)
+        self.assertAlmostEqual(got["text_offset_px"], 1.0)
+
+    def test_text_similarity_keeps_letter_order(self):
+        # Sharing letters in another order is not likeness: these two once
+        # paired 137px apart and moved the mean offset by 0.75px.
+        self.assertLess(evaluate.text_similarity("Progress", "3of5courses"), 0.5)
+        self.assertGreater(evaluate.text_similarity("Torah", "Torah,"), 0.9)
+        self.assertEqual(evaluate.text_similarity("", ""), 1.0)
+
+
+class TypefaceTests(unittest.TestCase):
+    @staticmethod
+    def template(coverage, origin=(0.0, 0.0)):
+        support = np.ones(coverage.shape, np.float32)
+        return typeface.Template("o", 400, coverage.astype(np.float32), support, origin, 3, 3.0)
+
+    def test_trace_winds_outlines_for_truetype(self):
+        # A ring: one clockwise outer contour and one anticlockwise hole (y up).
+        yy, xx = np.mgrid[0:60, 0:60]
+        r = np.hypot(yy - 29.5, xx - 29.5)
+        ring = ((r <= 20) & (r >= 10)).astype(np.float32)
+        contours = typeface.trace(self.template(ring), ring)
+        self.assertEqual(len(contours), 2)
+        areas = sorted(0.5 * float(np.sum(p[:, 0] * np.roll(p[:, 1], -1) - np.roll(p[:, 0], -1) * p[:, 1]))
+                       for p in contours)
+        self.assertLess(areas[0], 0)          # outer: clockwise
+        self.assertGreater(areas[1], 0)       # hole: anticlockwise
+        self.assertLess(abs(areas[0]) * 0.2, areas[1])
+
+    def test_trace_drops_ink_lying_beside_the_glyph(self):
+        # The average holds the glyph and, apart from it, a neighbour's stroke.
+        cov = np.zeros((60, 100), np.float32)
+        cov[10:50, 10:30] = 1.0               # the letter
+        cov[10:50, 80:90] = 1.0               # a neighbour's stem, 50 cells away
+        region = np.zeros_like(cov)
+        region[12:48, 12:28] = 1.0            # where IESans draws the letter
+        contours = typeface.trace(self.template(cov), region)
+        self.assertEqual(len(contours), 1)
+        self.assertLess(max(p[:, 0].max() for p in contours), 40 * typeface.CELL)
+
+    def test_glyph_mask_drops_slivers_and_specks_beside_the_glyph(self):
+        # A stem, a sliver of the next letter cut off by the claim window and
+        # a speck at the stem's foot: only the stem is the glyph.
+        cov = np.zeros((60, 60), np.float32)
+        cov[10:50, 20:30] = 1.0               # the letter
+        cov[10:50, 33:35] = 1.0               # a neighbour's sliver, beside it
+        cov[52, 26] = 1.0                     # a speck touching the letter's box
+        region = np.zeros_like(cov)
+        region[10:50, 20:31] = 1.0
+        region[52:54, 25:28] = 1.0
+        mask, reg = typeface.glyph_mask(self.template(cov), region)
+        n = cv2.connectedComponents(mask.astype(np.uint8))[0] - 1
+        self.assertEqual(n, 1)
+        self.assertFalse(mask[:, 33 * 2:35 * 2].any())
+
+    def test_aligned_lays_the_stock_glyph_on_the_ink(self):
+        # The picture drew the letter 5 cells right and 2 down of where IESans would.
+        region = np.zeros((60, 60), np.float32)
+        region[15:45, 15:25] = 1.0
+        ink = np.roll(np.roll(region, 5, axis=1), 2, axis=0)
+        moved = typeface.aligned(region, ink, 10)
+        self.assertTrue(np.array_equal(moved > 0.5, ink > 0.5))
+
+    def test_sound_rejects_another_character_or_a_split_one(self):
+        reg = np.zeros((80, 80), bool)
+        reg[10:70, 30:42] = True              # an "l"
+        same = reg.copy()
+        same[10:70, 42:44] = True             # bolder, same letter
+        self.assertTrue(typeface.sound(same, reg))
+        other = np.zeros_like(reg)
+        other[30:42, 10:70] = True            # a bar across it: another shape
+        self.assertFalse(typeface.sound(other, reg))
+        split = reg.copy()
+        split[38:42] = False                  # a stroke fell under half coverage
+        self.assertFalse(typeface.sound(split, reg))
+
+    def test_register_recovers_subpixel_offsets(self):
+        # Three copies of a blob drawn 0.0, +0.5 and -0.25px from their pens.
+        img = np.zeros((40, 200), np.float32)
+        yy, xx = np.mgrid[0:40, 0:200]
+        pens = [20.0, 80.0, 140.0]
+        offsets = [0.0, 0.5, -0.25]
+        for pen, off in zip(pens, offsets):
+            img = np.maximum(img, np.clip(3.5 - np.hypot(xx + 0.5 - (pen + 6 + off), yy + 0.5 - 20), 0, 1))
+        maps = {(0, 0, 0): (img, np.full(img.shape, 200.0, np.float32))}
+        samples = [typeface.Sample("o", 400, 20.0, pen, 26.0, (0, 0, 0), pen - 4, pen + 16)
+                   for pen in pens]
+        uu, vv, _ = typeface.grid((0, 0, 1200, 1200), 32)
+        kept = typeface.register(samples, maps, uu, vv, 2000)
+        self.assertEqual(len(kept), 3)
+        got = [s.shift[0] for s in samples]
+        for (a, b), (c, d) in zip(zip(got, got[1:]), zip(offsets, offsets[1:])):
+            self.assertAlmostEqual(b - a, d - c, delta=0.13)
+
+    def test_build_font_replaces_an_outline_and_keeps_metrics(self):
+        import io
+
+        from fontTools.ttLib import TTFont
+        face = typeface.Face(400)
+        square = [np.array([[100.0, 0.0], [100.0, 900.0], [900.0, 900.0], [900.0, 0.0]])]
+        data = typeface.build_font(face, {"o": square})
+        font = TTFont(io.BytesIO(data))
+        name = face.cmap[ord("o")]
+        glyph = font["glyf"][name]
+        self.assertEqual((glyph.xMin, glyph.yMin, glyph.xMax, glyph.yMax), (100, 0, 900, 900))
+        self.assertEqual(font["hmtx"][name][0], face.font["hmtx"][name][0])
+        self.assertEqual(font["hmtx"][name][1], 100)
+        self.assertNotIn("fpgm", font)
+        self.assertIn("IEPage", font["name"].getDebugName(1))
 
 
 def _browser_ready():

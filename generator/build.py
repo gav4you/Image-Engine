@@ -1,7 +1,7 @@
 """Generate a self-contained HTML page from a picture of a website.
 
     python generator/build.py DESIGN.webp --out DIR [--title TEXT] [--holdout]
-                              [--reader tesseract|ppocr]
+                              [--reader tesseract|ppocr] [--stock-fonts]
 
 Stages (see generator/README.md):
 1. Read the text (multi-pass Tesseract or PP-OCRv6; ocr.py) and measure
@@ -11,8 +11,11 @@ Stages (see generator/README.md):
 4. Flat plate regions become CSS containers with fills, radii, borders, shadows.
 5. Render the containers; textured residue becomes raster images.
 6. Fit live text (size, weight, spacing, position) analytically, then refine
-   with whole-page renders (textfit.py).
-7. Write index.html, render.png, diff.png and report.json.
+   with whole-page renders, per line and then per word (textfit.py).
+7. Rebuild the design's lettering as the page's own font: every drawn
+   character is averaged over its samples in the picture and traced into
+   IESans in place of its outline (typeface.py; --stock-fonts skips this).
+8. Write index.html, render.png, diff.png and report.json.
 
 The reference image is only read. With --holdout the page is labelled as an
 engine test artifact, not a role build.
@@ -33,6 +36,7 @@ import evaluate  # noqa: E402
 import ocr  # noqa: E402
 import segment  # noqa: E402
 import textfit  # noqa: E402
+import typeface  # noqa: E402
 from render import Browser  # noqa: E402
 
 HOLDOUT = ("Engine test artifact generated from a held-out reference image. "
@@ -51,7 +55,7 @@ def tree(nodes):
 
 
 def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print,
-          reader="tesseract"):
+          reader="tesseract", rebuild_fonts=True):
     t0 = time.time()
     timings = {}
     image = Image.open(path).convert("RGB")
@@ -96,6 +100,9 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             for c in everything:
                 c.children, c.parent = [], None
             roots = segment.nest(everything)
+            # A patch can start a few pixels short of a picture (the edge band
+            # it skips); without this the page colour shows through the gap.
+            raster_boxes = segment.reach_edges(raster_boxes, list(emit.walk(roots)), plate.shape)
             boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400]))
         rasters = [emit.Raster(b, Image.fromarray(plate[b[1]:b[3], b[0]:b[2]])) for b in raster_boxes]
         timings["rasters"] = time.time() - t0 - sum(timings.values())
@@ -112,9 +119,16 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
 
         texts, history = textfit.refine(browser, make, source, texts, metrics)
         timings["text"] = time.time() - t0 - sum(timings.values())
+        texts, nudge_history, nudged = textfit.nudge_words(browser, make, source, texts)
+        timings["words"] = time.time() - t0 - sum(timings.values())
 
         weights = sorted({t.weight for t in texts}) or [400]
-        html = emit.document(bg_css, roots, rasters, texts, title=page_title, weights=weights)
+        fonts, lettering = {}, {}
+        if rebuild_fonts:
+            fonts, lettering = typeface.rebuild(browser, make(texts), source, plate)
+        timings["typeface"] = time.time() - t0 - sum(timings.values())
+        html = emit.document(bg_css, roots, rasters, texts, title=page_title, weights=weights,
+                             fonts=fonts)
         if holdout:
             html = html.replace('<meta name="generator"',
                                 f'<meta name="description" content="{HOLDOUT}">\n'
@@ -129,6 +143,8 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             lines=len(texts), containers=count(roots), patches=len(patches),
             photo_boxes_dropped=dropped_boxes, rasters=len(rasters),
             text_refine_history=[round(v, 3) for v in history],
+            word_nudge_history=[round(v, 3) for v in nudge_history], nudged_words=nudged,
+            typeface=lettering,
             weights={str(w): sum(t.weight == w for t in texts) for w in weights},
             html_bytes=len(html.encode()),
             raster_boxes=[[int(v) for v in r.box] for r in rasters],
@@ -163,11 +179,14 @@ def main():
                     help="label output as an engine test artifact, not a role build")
     ap.add_argument("--reader", choices=ocr.READERS, default="tesseract",
                     help="text reader (default %(default)s)")
+    ap.add_argument("--stock-fonts", action="store_true",
+                    help="keep IESans as it is instead of rebuilding the design's lettering")
     args = ap.parse_args()
     with Browser() as browser:
         for design in args.design:
             sub = Path(args.out) / Path(design).stem if len(args.design) > 1 else Path(args.out)
-            build(design, sub, args.title, args.holdout, browser, reader=args.reader)
+            build(design, sub, args.title, args.holdout, browser, reader=args.reader,
+                  rebuild_fonts=not args.stock_fonts)
 
 
 if __name__ == "__main__":
