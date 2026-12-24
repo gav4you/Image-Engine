@@ -1,0 +1,19 @@
+PICTURE -> PAGE  (* = guess from the file name)
+
+Visual Asthetic Guide/home page.png -> templates/home.gohtml *
+Visual Asthetic Guide/acquire page v2.png -> templates/acquire.gohtml *
+Visual Asthetic Guide/founder_s page v2.png -> templates/release.gohtml *
+Visual Asthetic Guide/our story page v3.png -> templates/purpose.gohtml *
+Visual Asthetic Guide/the bourbon page v2.png, philosphy page.png -> no page with a clear match
+
+Pictures and the site files made from them (matched by appearance):
+Bottle Imagery/ChatGPT Image Jul 31...png -> static/img/hero-bottle-home.jpg (home, purpose, craft)
+Bottle Imagery/WhatsApp ...11.22.43 -> static/img/gallery-01.jpg (gallery)
+Bottle Imagery/WhatsApp ...11.22.44 -> static/img/craft-coda.jpg, gallery-02.jpg (gallery)
+Bottle Imagery/WhatsApp ...11.22.47 -> static/img/acquire.jpg, gallery-03.jpg
+Bottle Imagery/WhatsApp ...11.22.48 -> static/img/release.jpg, gallery-04.jpg
+Bottle Imagery/shot 1.jpeg -> static/img/hero-home.jpg, gallery-05.jpg
+Bottle Imagery/Elemental/Earth, Water, Air, fire -> static/img/element-earth, -water, -wind, -fire-barrel.webp (templates/craft.gohtml)
+
+static/img files in this zip: no larger source found; they may themselves be cut from something else.
+hero-bottle-founders.jpg -> release; hero-bottle-acquire.jpg -> acquire; hero-bottle-philosophy.jpg -> July 3, proof, authenticity, privacy, terms

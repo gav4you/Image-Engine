@@ -1,0 +1,19 @@
+PICTURE -> PAGE
+
+Current site (v3):
+v3/assets/pages/home.png -> v3/index.html
+v3/assets/pages/bourbon.png -> v3/bourbon.html
+v3/assets/pages/story.png -> v3/story.html
+v3/assets/pages/shepherds.png -> v3/shepherds.html
+v3/assets/pages/seven.png -> v3/seven.html
+v3/assets/pages/journey.png -> v3/journey.html
+v3/assets/pages/join.png -> v3/join.html
+v3/assets/pages/acquire.png -> v3/acquire.html
+source-assets/v3-originals/journey.before-proverbs-fix.png -> v3/journey.html (the picture before the Proverbs text correction; v3/assets/pages/journey.png is the edited one)
+
+Page mockups in docs/ (updatedsevenshepherdswebsitepages and website-pages are byte-identical sets):
+BOURBON, JOIN, ACQUIRE PAGE FINAL.png = byte-identical to v3 bourbon/join/acquire.png
+HOME, OUR STORY, THE JOURNEY, THE SEVEN PAGE FINAL.png = earlier designs of those pages, differ from v3
+
+Project Materials/Pictures (seven shepherd portraits) = byte-identical to static/img/shepherds/<name>.png, used on the template site's shepherd pages
+source-assets/fire.png -> no page (project notes: working material, not served)
