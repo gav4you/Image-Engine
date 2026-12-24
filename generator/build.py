@@ -1,0 +1,174 @@
+"""Generate a self-contained HTML page from a picture of a website.
+
+    python generator/build.py DESIGN.webp --out DIR [--title TEXT] [--holdout]
+                              [--reader tesseract|ppocr]
+
+Stages (see generator/README.md):
+1. Read the text (multi-pass Tesseract or PP-OCRv6; ocr.py) and measure
+   every word's glyphs from pixels.
+2. Verify words by synthesis in the browser; icons misread as text are dropped.
+3. Inpaint verified text away to get the plate (segment.py).
+4. Flat plate regions become CSS containers with fills, radii, borders, shadows.
+5. Render the containers; textured residue becomes raster images.
+6. Fit live text (size, weight, spacing, position) analytically, then refine
+   with whole-page renders (textfit.py).
+7. Write index.html, render.png, diff.png and report.json.
+
+The reference image is only read. With --holdout the page is labelled as an
+engine test artifact, not a role build.
+"""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import emit  # noqa: E402
+import evaluate  # noqa: E402
+import ocr  # noqa: E402
+import segment  # noqa: E402
+import textfit  # noqa: E402
+from render import Browser  # noqa: E402
+
+HOLDOUT = ("Engine test artifact generated from a held-out reference image. "
+           "Not a role build, not reviewed, not approved.")
+
+
+def count(nodes):
+    return sum(1 + count(c.children) for c in nodes)
+
+
+def tree(nodes):
+    return [dict(kind=c.kind, box=[int(v) for v in c.box], fill=c.fill.css(),
+                 radius=segment.radius_css(c.radius), shadow=c.shadow.css() if c.shadow else None,
+                 border=bool(c.border), children=tree(sorted(c.children, key=lambda k: -k.area)))
+            for c in sorted(nodes, key=lambda k: -k.area)]
+
+
+def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print,
+          reader="tesseract"):
+    t0 = time.time()
+    timings = {}
+    image = Image.open(path).convert("RGB")
+    source = np.asarray(image)
+    own = browser is None
+    browser = browser or Browser()
+    try:
+        words = ocr.measured_words(image, reader=reader)
+        timings["ocr"] = time.time() - t0
+        browser.load(textfit.font_page())
+        metrics = textfit.Metrics(browser)
+        words, dropped = textfit.verify_words(browser, metrics, source, words)
+        lines = ocr.group_lines(words)
+        glyphs = ocr.glyph_mask(words, source.shape)
+        timings["verify"] = time.time() - t0 - sum(timings.values())
+
+        plate = segment.make_plate(source, glyphs)
+        roots, background, _ = segment.analyze_plate(plate)
+        bg_css = background.css() if background else "#ffffff"
+        timings["segment"] = time.time() - t0 - sum(timings.values())
+
+        boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400]))
+        busy = segment.texture(plate)
+        band = segment.edge_band(list(emit.walk(roots)), plate.shape)
+        def owner(box):
+            found = emit.inner(roots, box)
+            return id(found) if found is not None else None
+
+        covered = np.zeros(plate.shape[:2], bool)
+        for c in emit.walk(roots):
+            x0, y0, x1, y1 = c.box
+            covered[max(0, y0):y1, max(0, x0):x1] = True
+        raster_boxes = segment.raster_regions(plate, boxes_only, busy, band, owner=owner,
+                                              covered=covered)
+        raster_boxes = segment.reach_edges(raster_boxes, list(emit.walk(roots)), plate.shape)
+        before = count(roots)
+        roots = segment.drop_inside_rasters(roots, raster_boxes)
+        dropped_boxes = before - count(roots)
+        patches = segment.patch_containers(plate, boxes_only, busy, band, roots, raster_boxes)
+        if patches or dropped_boxes:
+            everything = list(emit.walk(roots)) + patches
+            for c in everything:
+                c.children, c.parent = [], None
+            roots = segment.nest(everything)
+            boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400]))
+        rasters = [emit.Raster(b, Image.fromarray(plate[b[1]:b[3], b[0]:b[2]])) for b in raster_boxes]
+        timings["rasters"] = time.time() - t0 - sum(timings.values())
+
+        browser.load(textfit.font_page())
+        texts = textfit.fit_lines(browser, metrics, source, lines, plate=plate)
+        page_title = title or Path(path).stem
+        if holdout:
+            page_title = f"{page_title} (engine test artifact)"
+
+        def make(ts):
+            return emit.document(bg_css, roots, rasters, ts, title=page_title,
+                                 weights=textfit.WEIGHTS)
+
+        texts, history = textfit.refine(browser, make, source, texts, metrics)
+        timings["text"] = time.time() - t0 - sum(timings.values())
+
+        weights = sorted({t.weight for t in texts}) or [400]
+        html = emit.document(bg_css, roots, rasters, texts, title=page_title, weights=weights)
+        if holdout:
+            html = html.replace('<meta name="generator"',
+                                f'<meta name="description" content="{HOLDOUT}">\n'
+                                '<meta name="robots" content="noindex">\n<meta name="generator"', 1)
+        scores, frame = evaluate.evaluate(html, source, browser=browser)
+        boxes_mae = evaluate.mae(boxes_only, plate)
+        timings["evaluate"] = time.time() - t0 - sum(timings.values())
+        report = dict(
+            source=str(path), title=page_title, holdout=holdout, reader=reader,
+            score=scores, plate_vs_containers_mae=round(boxes_mae, 3),
+            words=len(words), dropped_words=[(w.text, round(w.match, 3)) for w in dropped],
+            lines=len(texts), containers=count(roots), patches=len(patches),
+            photo_boxes_dropped=dropped_boxes, rasters=len(rasters),
+            text_refine_history=[round(v, 3) for v in history],
+            weights={str(w): sum(t.weight == w for t in texts) for w in weights},
+            html_bytes=len(html.encode()),
+            raster_boxes=[[int(v) for v in r.box] for r in rasters],
+            container_tree=tree(roots),
+            seconds={k: round(v, 2) for k, v in timings.items()},
+        )
+        if out_dir:
+            out = Path(out_dir)
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "index.html").write_text(html, encoding="utf-8")
+            Image.fromarray(frame).save(out / "render.png")
+            Image.fromarray(plate).save(out / "plate.png")
+            Image.fromarray(boxes_only).save(out / "containers.png")
+            diff = np.abs(frame.astype(np.int16) - source.astype(np.int16)).max(axis=2)
+            Image.fromarray(np.clip(diff * 3, 0, 255).astype(np.uint8)).save(out / "diff.png")
+            (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        log(f"{Path(path).name}: mae {scores['mae']:.3f}, raster {scores['raster_coverage']:.1%}, "
+            f"{len(texts)} lines, {count(roots)} containers, {len(rasters)} rasters, "
+            f"{time.time() - t0:.1f}s")
+        return html, report
+    finally:
+        if own:
+            browser.close()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("design", nargs="+")
+    ap.add_argument("--out", required=True, help="output directory (one subfolder per design)")
+    ap.add_argument("--title")
+    ap.add_argument("--holdout", action="store_true",
+                    help="label output as an engine test artifact, not a role build")
+    ap.add_argument("--reader", choices=ocr.READERS, default="tesseract",
+                    help="text reader (default %(default)s)")
+    args = ap.parse_args()
+    with Browser() as browser:
+        for design in args.design:
+            sub = Path(args.out) / Path(design).stem if len(args.design) > 1 else Path(args.out)
+            build(design, sub, args.title, args.holdout, browser, reader=args.reader)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,22 @@
+name: PNG round trip
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'Pillow>=12,<14'
+      - run: python -m unittest -v test_png
+      - run: sha256sum -c fixtures/SHA256SUMS
+      - run: python check_images.py fixtures

@@ -1,0 +1,27 @@
+/* Student v25 comparison. Keep the six outer button boxes fixed. */
+body:not(.mobile) .greeting h1 {
+  position: relative;
+  left: -4px;
+  top: -3px;
+  letter-spacing: -1.2px;
+}
+body:not(.mobile) .quick button {
+  font-size: 20px;
+  line-height: 1.15;
+  padding-top: 14px;
+}
+body:not(.mobile) .quick strong {
+  margin-bottom: 5px;
+}
+body:not(.mobile) .quick strong img {
+  width: 49px;
+  height: 40px;
+}
+
+/* Put the return switch below the cards instead of covering their controls. */
+body.mobile .view-switch {
+  position: static;
+  display: block;
+  margin: 0 auto 16px;
+  min-height: 44px;
+}
