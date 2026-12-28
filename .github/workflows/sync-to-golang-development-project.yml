@@ -1,0 +1,77 @@
+# Copies this repo into projects/<repo name>/ in Golang-Development-Project
+# on every push to main. The same file works unchanged in every project repo.
+#
+# Save as: .github/workflows/sync-to-golang-development-project.yml
+# Needs:   a repo secret named HUB_TOKEN, a fine-grained token with
+#          "Contents: Read and write" on gav4you/Golang-Development-Project only.
+#
+# One way only: edits made in the main repo's copy are replaced at the next sync.
+name: Sync to Golang-Development-Project
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-to-main-repo
+
+jobs:
+  sync:
+    # The main repo is public, so a private repo is never copied into it.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get this project
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          path: source
+          persist-credentials: false
+
+      - name: Get the main repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked] the push below needs the token
+        with:
+          repository: gav4you/Golang-Development-Project
+          ref: main
+          token: ${{ secrets.HUB_TOKEN }}
+          path: hub
+
+      - name: Copy and push
+        working-directory: hub
+        env:
+          PROJECT: ${{ github.event.repository.name }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          folder="projects/$PROJECT"
+          git fetch -q --depth=1 ../source HEAD
+          source_commit=$(git rev-parse FETCH_HEAD)
+
+          # Try again if another project pushed at the same moment.
+          for attempt in 1 2 3 4 5; do
+            git fetch -q --depth=1 origin main
+            base=$(git rev-parse FETCH_HEAD)
+            git read-tree "$base"
+            git rm -r -q --cached --ignore-unmatch -- "$folder"
+            git read-tree --prefix="$folder/" "$source_commit"
+            tree=$(git write-tree)
+            if [ "$tree" = "$(git rev-parse "$base^{tree}")" ]; then
+              echo "Already up to date."
+              exit 0
+            fi
+            commit=$(git commit-tree "$tree" -p "$base" \
+              -m "Sync $PROJECT" -m "From $SOURCE_REPO@$source_commit")
+            if git push origin "$commit:refs/heads/main"; then
+              echo "Synced $folder."
+              exit 0
+            fi
+            sleep $((attempt * 3))
+          done
+          echo "Could not push after 5 attempts." >&2
+          exit 1
