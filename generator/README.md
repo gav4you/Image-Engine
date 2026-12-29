@@ -19,16 +19,18 @@ You need Python 3.12 or later, Chrome or Chromium, and Tesseract 5
 ```sh
 python -m pip install -r generator/requirements.txt
 python -m unittest discover -s generator -v
-python generator/run_all.py [--reader ppocr]   # all four references + prototypes
-python generator/build.py DESIGN.webp --out DIR [--title TEXT] [--holdout] [--reader ppocr] [--stock-fonts]
+python generator/run_all.py [--reader textreader]   # all four references + prototypes
+python generator/build.py DESIGN.webp --out DIR [--title TEXT] [--holdout] [--reader textreader] [--stock-fonts]
 python generator/evaluate.py PAGE.html REFERENCE.webp [--ocr]
 python generator/ocrbench.py OUT.json --synthetic 22 [PAGE.html ...]   # text readers
 ```
 
-`--reader` picks the text reader for the build: `tesseract` (the default)
-or `ppocr`, PP-OCRv6 through RapidOCR. The requirements install RapidOCR
-3.10.1, whose wheel carries the PP-OCRv6 small models, and onnxruntime to
-run them on the CPU, so nothing is downloaded at build time. Scoring always
+`--reader` picks the text reader for the build: `textreader` (the default),
+`ppocr`, PP-OCRv6 through RapidOCR, or `tesseract`. The requirements install
+[text-reader](https://github.com/gav4you/text-reader) (Apache-2.0) at a fixed
+commit, with its ONNX models, RapidOCR 3.10.1, whose wheel carries the
+PP-OCRv6 small models, and onnxruntime to run them on the CPU, so nothing is
+downloaded at build time. Scoring always
 reads with Tesseract, whichever reader built the page. `--stock-fonts`
 keeps IESans as it is instead of rebuilding the design's lettering (step 7
 below).
@@ -56,17 +58,24 @@ role builds.
 The generator works by analysis by synthesis. Every estimate is checked by
 drawing it in the same headless Chrome that scores the page.
 
-1. **Read text** (`ocr.py`). Tesseract runs on the picture at 2× scale in
-   grey and in inverted grey. Adaptive-Otsu and Sauvola passes add only
-   confident words of four letters or more. With `--reader ppocr`, PP-OCRv6
-   reads the lines instead. Its per-character boxes split each line into
+1. **Read text** (`ocr.py`). text-reader returns words with line-height
+   boxes that end at the middle of the outer letters. Words are cut at
+   separator symbols, and each box is widened by 0.18 of its height and
+   snapped to the glyphs in it. Over a photograph the usual ink level can
+   take in sky or stone, so stricter levels are tried until the ink is as
+   wide as the reader's box. A doubtful reading of one or two characters
+   is an icon and is left out. With `--reader tesseract`, Tesseract runs on
+   the picture at 2× scale in grey and in inverted grey, and adaptive-Otsu
+   and Sauvola passes add only confident words of four letters or more. With
+   `--reader ppocr`, PP-OCRv6 reads the lines instead. Its per-character boxes split each line into
    words at spaces and at separator symbols (•, ·, |, →, › and the like),
    which it otherwise glues to the word before. Each word's line-height box
    is then snapped to its glyphs. The background comes from the box's own
    border, not a wider region whose edge could fall on a button's rim. Each
    ink component goes to the nearest word or separator on its line, and a
-   word keeps those within 0.6 of a character's width of its box. Either
-   way, each word's glyph mask, ink box, ink colour and background colour
+   word keeps those within 0.6 of a character's width of its box. Snapped
+   boxes are not measured again, because that would add the line below or
+   bright sky to them. With every reader, each word's glyph mask, ink box, ink colour and background colour
    are measured from pixels. A glyph mask is made of whole connected glyph
    components: one that is mostly inside the word's box is taken whole, so
    a comma's tail below the box goes too, and one that is mostly outside,
@@ -75,7 +84,10 @@ drawing it in the same headless Chrome that scores the page.
 2. **Verify words** (`textfit.py`). Each word is drawn with canvas
    `fillText` and correlated with the design's own glyph coverage. Many
    icons read as text ("B" from a notes icon, "afl]" from a bar chart) fail
-   the check and stay in the picture. Not all do: see *Known failures*.
+   the check and stay in the picture. A word of two characters or more that
+   text-reader is at least 95% sure of is kept even if the check fails,
+   because with that reader the check only cost real words ("Program" in a
+   ring, "AM" in light grey). Numbers behind a "+" or "−" are still checked.
 3. **Remove text** (`segment.py`). Verified glyphs are inpainted (Telea),
    leaving the *plate*.
 4. **Find containers.** An edge map splits the plate into flat components.
@@ -109,6 +121,17 @@ drawing it in the same headless Chrome that scores the page.
    inflate a line. Each weight is drawn over the text-free plate in the
    line's colours and compared with the design after a 2px Gaussian blur.
    The closest weight wins, and a lighter one within 3% of it is preferred.
+   A line may have two weights, as in "**Learn:** Module 3": every word is
+   also drawn alone at each weight, the line is cut in two at the gap where
+   two weights at least 200 apart lower the error most, and the cut is kept
+   if it lowers it enough. After a label that ends in ":" 8% is enough,
+   beside a number 15%, anywhere else 28%.
+   The fit is done twice. After the first, the width of each character in
+   the design is learned from the ink widths of all words on the page: one
+   ratio to IESans's width per character, solved by robust least squares
+   with a prior that keeps rare characters near IESans. The page's fonts are
+   set to those widths ("M" comes out at 0.86 to 0.91 on the four pages)
+   and the lines are fitted again.
    Each word is then centred on its own ink box in the design. Its letter
    spacing may move up to 0.04em from the line's towards the word's width,
    and no word comes nearer its neighbour than 0.25em, about a space.
@@ -136,8 +159,8 @@ drawing it in the same headless Chrome that scores the page.
    2px away: a letter drawn once keeps the picture's offset from the page's
    pen. Only parts lying at least a quarter on that glyph are kept, because
    ink beside it belongs to a neighbour, and specks under 5% of the largest
-   part go too. The traced outline replaces the IESans one. Advance widths,
-   kerning and all other glyphs stay, so the layout does not move, and the
+   part go too. The traced outline replaces the IESans one. The learned advance
+   widths, kerning and all other glyphs stay, so the layout does not move, and the
    text stays live DOM text. Large characters (12px or more) count even
    when they appear only once.
 
@@ -578,15 +601,23 @@ Seen in the pages of c36c56a, next to the designs. The regression limits
 
 Faults that change what the page says:
 
-- **Icons read as text survive** when the reading is a real word or
-  correlates well. Staff's bar chart becomes the text "all", its team icon
-  "200", and "sett" is drawn on its photo. Teacher's bar-chart icon becomes
-  "ol" and the bottom row of its menu dots "eee". The search shortcut "⌘K"
-  is read as "38K" or "36K" on Student, Teacher and Staff, and the search
-  icon as "Q" on all four pages.
-- **Characters go missing.** Staff's "+12%" reads "12%". Student's "Module
-  3" is drawn as "Mou ule" with the "3" on top: the word's box took in the
-  "3", so the rebuilt font learned its "d" from the wrong ink.
+- None known with the default reader. The reading was checked by eye on all
+  four pages: every word is read correctly and no icon is read as text.
+  `--reader tesseract` still reads icons as words ("all" from Staff's bar
+  chart, "38K" for "⌘K") and `--reader ppocr` still reads "⌘K" as "HK" and
+  joins "StudentsModule".
+- **One number is not live text.** Staff's large "+12%" stays in the
+  picture. Its "+" is far smaller than IESans's, and as live text its digits
+  ran into each other.
+
+Faults of lettering:
+
+- **Spacing slips inside a word** where the design's letters fit IESans
+  worst: Teacher's "Grading" in the sidebar has a gap after the "G", and the
+  letters of Staff's "Operations" heading are set too wide.
+- **Neighbouring labels can get different weights.** Each piece of text is
+  weighed on its own, so in Staff's "Staff Operations • Support • Coordinate
+  • Deliver" the third is bolder than the others.
 
 Faults of shape:
 
@@ -603,30 +634,27 @@ Faults of shape:
 
 Causes and limits:
 
-- **Mixed-weight lines get one weight.** "**Learn:** Module 3, Lesson 2" is
-  drawn in a single weight, so the line is too wide and its two parts
-  overlap. The same happens in other "label: value" rows.
+- **A mixed-weight line has two parts at most**, and a cut without a colon
+  or number to support it needs strong evidence, so some may be missed.
 - **White text on a coloured button can go unread.** With slightly hinted
   greyscale text, Tesseract read neither word of the round-trip test's
   "Continue learning" on a blue pill. Pinned rendering avoids it in the
   tests and scores, but pictures of hinted text can still hit it.
-- **Small light-grey text is dropped** when its synthesis correlation is
-  low, for example Teacher's "2h", "4h", "6h", "18" and "AM". It stays in
-  the picture (a raster) instead of becoming text. A word next to such a
-  remnant can run into it: Teacher's "11:00" now reads "11:00AM".
+- **With the other two readers, small light-grey text is dropped** when its
+  synthesis correlation is low, for example Teacher's "2h", "18" and "AM". It
+  stays in the picture.
 - **The lettering is still approximate.** Rebuilt glyphs follow the
   pictures' letters, but each character and weight gets one shape for all
   sizes, a character drawn once keeps that one drawing's offset, and
   characters that are not on the page or fail the glyph checks keep IESans.
-  Advance widths are IESans's, so the spacing inside words still differs.
-  Text was 54–64% of each page's remaining MAE on d731d7e. "M" is the worst
-  letter, with about three times the average error: the pictures' is about
-  10% narrower than IESans's, so the letter after it starts too far right.
+  Each character has one learned width for all weights, so the spacing
+  inside words still differs a little.
+  Text was 54–64% of each page's remaining MAE on d731d7e.
   One shape per character is close to its limit: per letter, the mean alpha
   error is 0.076 (Student) and 0.085 (Teacher), and the pictures' own
   letters vary by 0.063 and 0.064 after alignment.
-- **An icon inside a word's box is erased and the word stretched over it.**
-  Tesseract reads Teacher's "24 >" as "24" with a box over the chevron. The
+- **With `--reader tesseract`, an icon inside a word's box is erased and the
+  word stretched over it.** Tesseract reads Teacher's "24 >" as "24" with a box over the chevron. The
   chevron is taken out of the background as part of the word, and "24" is
   spread across the box, drawn as "2 4".
 - **Heavy headings can have touching letters.** IESans Bold and Black are
@@ -729,12 +757,10 @@ Set aside:
 2. A colour split that does not depend on a seed: cut a component only where
    the pieces fit clearly better than the whole. MAE alone cannot choose,
    because it rewards boxes that are lost to images.
-3. Word boxes that leave out a neighbouring icon, digit or word (Teacher's
-   "24 >", Student's "Module 3").
-4. Advance widths learned from the picture, "M" first. The registration
-   search (±1 px) is too narrow for this. In M400 and M500 the glyph window
-   also catches a sliver of the next letter, so the glyph check rejects them.
-5. Rebuilt letters per size band instead of one shape for all sizes.
+3. One weight for labels that belong together (list rows, the pieces of a
+   subtitle). Letting rows share their evidence was tried and made it worse
+   (see *Tried and removed*).
+4. Rebuilt letters per size band instead of one shape for all sizes.
 
 ## Files
 
@@ -742,10 +768,10 @@ Set aside:
 |---|---|
 | `build.py` | pipeline and CLI for one or more designs |
 | `run_all.py` | all references, prototype scores, summary, regression limits |
-| `ocr.py` | Tesseract passes, PP-OCRv6 reader (separator split, glyph snapping), plausibility filter, glyph measurement, line grouping |
+| `ocr.py` | text-reader (box snapping), Tesseract passes, PP-OCRv6 reader (separator split, glyph snapping), plausibility filter, glyph measurement, line grouping |
 | `segment.py` | plate, components, fills, shapes, snapping, growth, shadows, image regions and their growth under cards |
-| `textfit.py` | canvas metrics, word verification, analytic text fit, render refinement, per-word moves |
-| `typeface.py` | the design's lettering rebuilt as fonts: glyph samples, registration, tracing, glyph checks |
+| `textfit.py` | canvas metrics, word verification, analytic text fit, bold and regular parts of a line, render refinement, per-word moves |
+| `typeface.py` | the design's lettering rebuilt as fonts: character widths, glyph samples, registration, tracing, glyph checks |
 | `emit.py` | nested absolutely positioned HTML with embedded fonts and images, per-word placement |
 | `render.py` | headless Chrome under the capture contract |
 | `evaluate.py` | MAE, raster coverage, text recall, Design2Code-style word scores (CIEDE2000) |

@@ -1,4 +1,8 @@
-"""OCR tuned for rendered UI designs: multi-pass Tesseract or PP-OCRv6.
+"""OCR tuned for rendered UI designs: text-reader, PP-OCRv6 or multi-pass Tesseract.
+
+text-reader (https://github.com/gav4you/text-reader) reads the most words
+correctly and leaves icons out. `read_tr` cuts its words at separators and
+snaps their boxes to the glyphs.
 
 Tesseract reads dark text on light backgrounds best, while dashboards mix both
 polarities. Each image is read at 2x scale in grey and inverted grey, plus
@@ -23,7 +27,7 @@ import numpy as np
 from PIL import Image, ImageOps
 import pytesseract
 
-READERS = ("tesseract", "ppocr")
+READERS = ("textreader", "ppocr", "tesseract")   # the first is the default
 
 
 @dataclass
@@ -38,6 +42,7 @@ class Word:
     contrast: float = 0.0
     mask: object = None   # glyph pixels (dist >= 12) inside the padded box
     mask_at: tuple = None # (x, y) of the mask's top-left corner
+    snapped: bool = False # the box is already tight around the glyphs
     match: float = None   # synthesis correlation from textfit.verify_words
 
 
@@ -100,7 +105,12 @@ def plausible(word):
 
 
 def measure(word, source):
-    """Glyph mask, tight ink box, ink and background colour from pixels."""
+    """Glyph mask, tight ink box, ink and background colour from pixels.
+
+    A box that a reader's `snap` found is the ink box already. Measuring it
+    again in the padded box would add the line below or, over a photograph,
+    bright sky, and the text would come out too large and too light.
+    """
     h, w = source.shape[:2]
     x0, y0, x1, y1 = word.box
     pad = 2
@@ -120,6 +130,8 @@ def measure(word, source):
     strong = dist >= 0.8 * peak
     word.ink = (X0 + int(xs.min()), Y0 + int(ys.min()),
                 X0 + int(xs.max()) + 1, Y0 + int(ys.max()) + 1)
+    if word.snapped:
+        word.ink = word.box
     word.color = tuple(int(round(v)) for v in crop[strong].mean(axis=0))
     word.background = tuple(int(round(v)) for v in bg)
     word.contrast = float(peak)
@@ -217,8 +229,11 @@ def read_words(image, scale=2, psm=11, adaptive=True):
 SYMBOL_WORDS = frozenset({"&", "+"})
 
 
-def between_words(word, kept):
-    """A word with a kept word of about its height close on each side in its line."""
+def between_words(word, kept, sides=2):
+    """A word with a kept word of about its height close on each side in its line.
+
+    With `sides=1`, one side is enough.
+    """
     x0, y0, x1, y1 = word.box
     h = y1 - y0
     left = right = False
@@ -231,7 +246,7 @@ def between_words(word, kept):
             left = True
         if 0 <= kx0 - x1 <= 1.5 * kh:
             right = True
-    return left and right
+    return left + right >= sides
 
 
 def inside(a, b, slack=2):
@@ -308,6 +323,8 @@ def measured_words(image, adaptive=True, reader="tesseract"):
         words = read_words(image, adaptive=adaptive)
     elif reader == "ppocr":
         words = read_pp(source)
+    elif reader == "textreader":
+        words = read_tr(source)
     else:
         raise ValueError(f"unknown reader {reader!r}; choose one of {', '.join(READERS)}")
     return [w for w in words if measure(w, source) is not None]
@@ -402,7 +419,7 @@ def split_line(text, chars):
     return words, separators
 
 
-def snap(source, box, others=(), reach=0.0):
+def snap(source, box, others=(), reach=0.0, level=0.3):
     """Tight ink box of the glyphs a reader placed in a loose line-height box.
 
     The background comes from the border of the reader's own box, not from a
@@ -415,7 +432,8 @@ def snap(source, box, others=(), reach=0.0):
     distance from their centre, and this word keeps those within `reach` of
     its box: PP-OCR boxes sit up to about half a character off the ink, so a
     first or last letter can fall just outside, while an icon beside the word
-    lies farther out and a separator is nearer its own box.
+    lies farther out and a separator is nearer its own box. `level` is the
+    share of the strongest contrast from which a pixel counts as ink.
     """
     H, W = source.shape[:2]
     x0, y0, x1, y1 = box
@@ -434,7 +452,7 @@ def snap(source, box, others=(), reach=0.0):
     peak = dist[by0 - Y0:by1 - Y0, bx0 - X0:bx1 - X0].max()
     if peak < 30:
         return None
-    mask = (dist >= max(20, 0.3 * peak)).astype(np.uint8)
+    mask = (dist >= max(20, level * peak)).astype(np.uint8)
     n, _, stats, centres = cv2.connectedComponentsWithStats(mask, connectivity=8)
 
     def gap(cx, b):
@@ -491,5 +509,111 @@ def keep_best(found):
 
 def read_pp(source):
     """PP-OCRv6 words, split at spaces and separators, boxes snapped to glyphs."""
-    return keep_best([Word(text, 100.0 * score, tight, "ppv6")
+    return keep_best([Word(text, 100.0 * score, tight, "ppv6", snapped=True)
                       for text, score, _, tight in pp_words(source) if tight is not None])
+
+
+# --- text-reader (https://github.com/gav4you/text-reader) ---------------------
+
+_TR = None
+
+
+def tr_available():
+    import importlib.util
+    return importlib.util.find_spec("textreader") is not None
+
+
+def tr_engine():
+    """text-reader with its default settings, built once per process."""
+    global _TR
+    if _TR is None:
+        if not tr_available():
+            raise RuntimeError("text-reader is not installed: run `python -m pip install -r "
+                               "generator/requirements.txt`, or choose --reader ppocr or tesseract")
+        from textreader import TextReader
+        _TR = TextReader()
+    return _TR
+
+
+def split_word(text, box):
+    """A read word cut at separators: ([(part, box)], [separator box]).
+
+    text-reader gives one box per word, so the parts share its width in
+    proportion to their length.
+    """
+    x0, y0, x1, y1 = box
+    n = len(text)
+
+    def place(a, b):
+        return (x0 + a / n * (x1 - x0), y0, x0 + b / n * (x1 - x0), y1)
+
+    cut = "[" + re.escape("".join(sorted(SEPARATORS))) + "]"
+    parts = [(m.group(), place(*m.span())) for m in re.finditer(cut.replace("[", "[^", 1) + "+", text)]
+    return parts, [place(*m.span()) for m in re.finditer(cut, text)]
+
+
+def snap_word(source, box, others, letters):
+    """The tight ink box of a word that text-reader placed at `box`.
+
+    Its boxes end at the middle of the outer letters, so they are a little
+    narrower than the ink; a lone digit's is only 3 px wide. They are widened
+    first, or the digit itself would count as background. Over a photograph
+    the usual ink level can take in sky or stone that runs out of the search
+    region, and the letters are lost with it, so stricter levels are tried
+    until the ink is as wide as the reader's box. If it stays under 60% of
+    that, the widened box stands, without the empty rows above and below the letters.
+    """
+    h = box[3] - box[1]
+
+    def widen(b):
+        side = TR_SIDE * (b[3] - b[1])
+        return (b[0] - side, b[1], b[2] + side, b[3])
+
+    wide, others = widen(box), [widen(b) for b in others]
+    best = None
+    for level in (0.3, 0.5, 0.7):
+        tight = snap(source, wide, others, TR_SIDE * h, level)
+        if tight and (best is None or tight[2] - tight[0] > best[2] - best[0]):
+            best = tight
+        if best and best[2] - best[0] >= 0.9 * (box[2] - box[0]):
+            return best
+    if letters < 2 or best and best[2] - best[0] >= 0.6 * (box[2] - box[0]):
+        return best
+    return tuple(int(round(v)) for v in (wide[0], box[1] + 0.15 * h, wide[2], box[3] - 0.15 * h))
+
+
+TR_SIDE = 0.18   # of the box's height: how far a word's ink may lie outside its text-reader box
+
+
+def tr_words(source):
+    """[(word, score, reader box, snapped box or None)] for every text-reader word."""
+    words, separators = [], []
+    for w in tr_engine().read(source):
+        parts, marks = split_word(w.text, w.box)
+        words += [(text, w.confidence, box) for text, box in parts]
+        separators += marks
+
+    def beside(a, b):
+        return min(a[3], b[3]) - max(a[1], b[1]) >= 0.5 * min(a[3] - a[1], b[3] - b[1])
+
+    boxes = [b for _, _, b in words] + separators
+    out = []
+    for i, (text, score, box) in enumerate(words):
+        others = [b for j, b in enumerate(boxes) if j != i and beside(box, b)]
+        letters = sum(c.isalnum() for c in text)
+        out.append((text, score, box, snap_word(source, box, others, letters)))
+    return out
+
+
+def read_tr(source):
+    """text-reader words, cut at separators, boxes snapped to glyphs.
+
+    It is nearly always sure of real words. A doubtful one or two characters
+    long is an icon ("v", "D9"). It reads no icon as "&", "+" or "/", so these
+    count beside a single word too, as in "& Events" on a line of its own.
+    """
+    found = [Word(text, 100.0 * score, tight, "textreader", snapped=True)
+             for text, score, _, tight in tr_words(source) if tight is not None]
+    kept = keep_best([w for w in found if len(w.text) > 2 or w.conf >= 75])
+    symbols = [w for w in found if w.text in SYMBOL_WORDS | {"/"} and w.conf >= 90]
+    return kept + [w for w in symbols if between_words(w, kept, sides=1)]

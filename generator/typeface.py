@@ -11,8 +11,14 @@ shifts), and samples that still disagree are dropped (misreads, covered
 letters). An average with enough agreeing samples is traced at half
 coverage into an outline that replaces the IESans one. Only the parts that
 overlap the IESans glyph are kept, because ink lying wholly beside it is a
-neighbour's. Advance widths, kerning and every other glyph stay, so the
-layout does not move, and the text stays live DOM text in an embedded font.
+neighbour's. Kerning and every other glyph stay, so the layout does not
+move, and the text stays live DOM text in an embedded font.
+
+Before that, `learn_widths` finds how wide the design draws each character
+against IESans, from the ink widths of all the words, and `fitted_fonts`
+sets the glyphs that wide. The picture's "M" is about a tenth narrower:
+at IESans's width it pushed the next letter, and in "My Courses" the next
+word, to the right, and its template held a sliver of the next letter.
 
 The rebuilt fonts are modified versions of IESans (derived from Lato 2.015)
 under the SIL Open Font License; they keep its copyright notice and licence.
@@ -23,6 +29,8 @@ from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
+from fontTools.pens.recordingPen import DecomposingRecordingPen
+from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables import ttProgram
@@ -135,15 +143,16 @@ def alpha_map(source, plate, colour):
 
 
 class Face:
-    """One IESans weight: outlines, metrics and a FreeType rasteriser for it."""
+    """One IESans weight (or the fitted `data` for it): outlines, metrics and a FreeType rasteriser."""
 
-    def __init__(self, weight):
+    def __init__(self, weight, data=None):
         self.weight = weight
-        self.font = TTFont(emit.FONTS / f"IESans-{weight}.woff2")
+        self.data = data or (emit.FONTS / f"IESans-{weight}.woff2").read_bytes()
+        self.font = TTFont(io.BytesIO(self.data))
         self.upem = self.font["head"].unitsPerEm
         self.cmap = self.font.getBestCmap()
         flat = io.BytesIO()
-        plain = TTFont(emit.FONTS / f"IESans-{weight}.woff2")
+        plain = TTFont(io.BytesIO(self.data))
         plain.flavor = None
         plain.save(flat)
         self.ttf = flat.getvalue()
@@ -364,7 +373,7 @@ def contour_area(contours):
 
 def build_font(face, outlines):
     """IESans with the given outlines (char -> contours), hinting removed, renamed."""
-    font = TTFont(emit.FONTS / f"IESans-{face.weight}.woff2")
+    font = TTFont(io.BytesIO(face.data))
     glyf = font["glyf"]
     for char, contours in outlines.items():
         name = face.cmap[ord(char)]
@@ -379,7 +388,13 @@ def build_font(face, outlines):
         glyf[name] = g
         g.recalcBounds(glyf)
         font["hmtx"][name] = (font["hmtx"][name][0], g.xMin)
-    # The traced outlines carry no hints; drop the rest so nothing hints half a font.
+    return finish(font, face.weight)
+
+
+def finish(font, weight):
+    """A changed IESans as WOFF2 bytes: hinting removed, and renamed as its licence asks."""
+    glyf = font["glyf"]
+    # Changed outlines carry no hints; drop the rest so nothing hints half a font.
     for tag in ("fpgm", "prep", "cvt ", "gasp"):
         if tag in font:
             del font[tag]
@@ -392,23 +407,102 @@ def build_font(face, outlines):
         if record.nameID in (1, 16):
             record.string = "IEPage"
         elif record.nameID == 4:
-            record.string = f"IEPage {face.weight}"
+            record.string = f"IEPage {weight}"
         elif record.nameID == 6:
-            record.string = f"IEPage-{face.weight}"
+            record.string = f"IEPage-{weight}"
         elif record.nameID == 3:
-            record.string = f"IEPage-{face.weight}-rebuilt-from-design-IESans-Lato-2.015"
+            record.string = f"IEPage-{weight}-rebuilt-from-design-IESans-Lato-2.015"
     buf = io.BytesIO()
     font.flavor = "woff2"
     font.save(buf)
     return buf.getvalue()
 
 
-def rebuild(browser, html, source, plate):
+WIDTH_SD = 0.05      # how far a character's width usually is from IESans's, as a share of it
+LINE_SD = 0.012      # em; how far a line's letter spacing usually is from the page's
+WIDTH_NOISE = (0.7, 0.01)   # px, and share of the width: error of a word's measured ink width
+WIDTH_RANGE = 0.2    # most a character's width may change
+WIDTH_LEAST = 0.02   # smaller changes are left alone
+WIDTH_COUNT = 3      # times a character must occur
+
+
+def learn_widths(texts, metrics):
+    """{character: width in the design / width in IESans} from the words' ink widths.
+
+    A word's ink is as wide as its characters' advances (less the outer side
+    bearings) plus letter spacing. The widths, the page's letter spacing and
+    each line's deviation from it are solved together by least squares over
+    all words, with the usual spread of each as a prior, so a character seen
+    in few words stays near IESans. Words that fit badly (a misread, a size
+    that is off) count less. One ratio serves all weights.
+    """
+    rows = []
+    for i, t in enumerate(texts):
+        weights = t.weights or [t.weight] * len(t.words)
+        for w, v, m in zip(t.words, weights, metrics.get([(w.text, v) for w, v in zip(t.words, weights)])):
+            if len(w.text) > 1:
+                rows.append((i, w, t, v, (m[0] + m[1]) * t.size / 100))
+    chars = sorted({c for _, w, *_ in rows for c in w.text})
+    if not rows:
+        return {}
+    column = {c: k for k, c in enumerate(chars)}
+    n = len(chars)
+    a = np.zeros((len(rows), n + 1 + len(texts)))
+    y = np.zeros(len(rows))
+    for r, (i, w, t, v, drawn) in enumerate(rows):
+        noise = WIDTH_NOISE[0] + WIDTH_NOISE[1] * drawn
+        for c, m in zip(w.text, metrics.get([(c, v) for c in w.text])):
+            a[r, column[c]] += m[4] * t.size / 100 / noise
+        a[r, n] = a[r, n + 1 + i] = (len(w.text) - 1) * t.size / noise
+        y[r] = (w.ink[2] - w.ink[0] - drawn) / noise
+    prior = np.diag(np.concatenate([np.full(n, 1 / WIDTH_SD), [0.1], np.full(len(texts), 1 / LINE_SD)]))
+    trust = np.ones(len(rows))
+    for _ in range(8):
+        x = np.linalg.lstsq(np.vstack([a * trust[:, None], prior]),
+                            np.concatenate([y * trust, np.zeros(len(prior))]), rcond=None)[0]
+        trust = np.sqrt(np.minimum(1, 1.5 / np.maximum(np.abs(y - a @ x), 1e-6)))
+    out = {}
+    for c in chars:
+        change = float(np.clip(x[column[c]], -WIDTH_RANGE, WIDTH_RANGE))
+        if abs(change) >= WIDTH_LEAST and sum(w.text.count(c) for _, w, *_ in rows) >= WIDTH_COUNT:
+            out[c] = 1 + change
+    return out
+
+
+def fitted_fonts(weights, widths):
+    """{weight: woff2 bytes} of IESans with each character of `widths` drawn that much wider."""
+    if not widths:
+        return {}
+    out = {}
+    for weight in weights:
+        face = Face(weight)
+        font = TTFont(io.BytesIO(face.data))
+        glyphs, new = font.getGlyphSet(), {}
+        for char, ratio in widths.items():
+            name = face.cmap.get(ord(char))
+            if name is None or face.box(char) is None:
+                continue
+            drawn = DecomposingRecordingPen(glyphs)
+            glyphs[name].draw(drawn)
+            pen = TTGlyphPen(None)
+            drawn.replay(TransformPen(pen, (ratio, 0, 0, 1, 0, 0)))
+            new[name] = pen.glyph(), int(round(font["hmtx"][name][0] * ratio))
+        for name, (glyph, advance) in new.items():
+            font["glyf"][name] = glyph
+            glyph.recalcBounds(font["glyf"])
+            font["hmtx"][name] = (advance, glyph.xMin)
+        out[weight] = finish(font, weight)
+    return out
+
+
+def rebuild(browser, html, source, plate, fitted=None):
     """Fonts for the page's weights with its lettering traced from the design.
 
     Returns ({weight: woff2 bytes}, report). Weights with nothing to replace
-    are left out, and the page keeps IESans for them.
+    are left out, and the page keeps its font for them. `fitted` holds the fonts
+    the page is drawn in where they are not IESans itself (`fitted_fonts`).
     """
+    fitted = fitted or {}
     browser.fresh()
     browser.load(html)
     samples = positions(browser)
@@ -418,7 +512,7 @@ def rebuild(browser, html, source, plate):
     for s in samples:
         if s.colour not in maps:
             maps[s.colour] = alpha_map(src, plt, s.colour)
-    faces = {w: Face(w) for w in sorted({s.weight for s in samples})}
+    faces = {w: Face(w, fitted.get(w)) for w in sorted({s.weight for s in samples})}
     found = templates(samples, maps, faces)
     outlines = defaultdict(dict)
     report = {"samples": len(samples), "dropped_samples": sum(t.dropped for t in found),

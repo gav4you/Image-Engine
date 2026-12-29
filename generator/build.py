@@ -1,10 +1,11 @@
 """Generate a self-contained HTML page from a picture of a website.
 
     python generator/build.py DESIGN.webp --out DIR [--title TEXT] [--holdout]
-                              [--reader tesseract|ppocr] [--stock-fonts]
+                              [--reader textreader|ppocr|tesseract]
+                              [--stock-fonts]
 
 Stages (see generator/README.md):
-1. Read the text (multi-pass Tesseract or PP-OCRv6; ocr.py) and measure
+1. Read the text (text-reader, PP-OCRv6 or multi-pass Tesseract; ocr.py) and measure
    every word's glyphs from pixels.
 2. Verify words by synthesis in the browser; icons misread as text are dropped.
 3. Inpaint verified text away to get the plate (segment.py).
@@ -12,6 +13,8 @@ Stages (see generator/README.md):
 5. Render the containers; textured residue becomes raster images.
 6. Fit live text (size, weight, spacing, position) analytically, then refine
    with whole-page renders, per line and then per word (textfit.py).
+   Before that, learn how wide the design draws each character and set
+   the page's font that wide (typeface.py).
 7. Rebuild the design's lettering as the page's own font: every drawn
    character is averaged over its samples in the picture and traced into
    IESans in place of its outline (typeface.py; --stock-fonts skips this).
@@ -55,7 +58,7 @@ def tree(nodes):
 
 
 def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print,
-          reader="tesseract", rebuild_fonts=True):
+          reader=ocr.READERS[0], rebuild_fonts=True):
     t0 = time.time()
     timings = {}
     image = Image.open(path).convert("RGB")
@@ -113,26 +116,34 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
 
         browser.load(textfit.font_page())
         texts = textfit.fit_lines(browser, metrics, source, lines, plate=plate)
+        widths = typeface.learn_widths(texts, metrics) if rebuild_fonts else {}
+        fitted = typeface.fitted_fonts(textfit.WEIGHTS, widths)
+        if fitted:
+            browser.fresh()
+            browser.load(textfit.font_page(fitted))
+            metrics = textfit.Metrics(browser)
+            texts = textfit.fit_lines(browser, metrics, source, lines, plate=plate)
         page_title = title or Path(path).stem
         if holdout:
             page_title = f"{page_title} (engine test artifact)"
 
         def make(ts):
             return emit.document(bg_css, roots, rasters, ts, title=page_title,
-                                 weights=textfit.WEIGHTS)
+                                 weights=textfit.WEIGHTS, fonts=fitted)
 
         texts, history = textfit.refine(browser, make, source, texts, metrics)
         timings["text"] = time.time() - t0 - sum(timings.values())
         texts, nudge_history, nudged = textfit.nudge_words(browser, make, source, texts)
         timings["words"] = time.time() - t0 - sum(timings.values())
 
-        weights = sorted({t.weight for t in texts}) or [400]
+        weights = emit.used_weights(texts)
         fonts, lettering = {}, {}
         if rebuild_fonts:
-            fonts, lettering = typeface.rebuild(browser, make(texts), source, plate)
+            fonts, lettering = typeface.rebuild(browser, make(texts), source, plate, fitted)
+            lettering["widths"] = {c: round(v, 3) for c, v in widths.items()}
         timings["typeface"] = time.time() - t0 - sum(timings.values())
         html = emit.document(bg_css, roots, rasters, texts, title=page_title, weights=weights,
-                             fonts=fonts)
+                             fonts={**fitted, **fonts})
         if holdout:
             html = html.replace('<meta name="generator"',
                                 f'<meta name="description" content="{HOLDOUT}">\n'
@@ -181,7 +192,7 @@ def main():
     ap.add_argument("--title")
     ap.add_argument("--holdout", action="store_true",
                     help="label output as an engine test artifact, not a role build")
-    ap.add_argument("--reader", choices=ocr.READERS, default="tesseract",
+    ap.add_argument("--reader", choices=ocr.READERS, default=ocr.READERS[0],
                     help="text reader (default %(default)s)")
     ap.add_argument("--stock-fonts", action="store_true",
                     help="keep IESans as it is instead of rebuilding the design's lettering")

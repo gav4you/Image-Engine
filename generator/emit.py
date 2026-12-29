@@ -49,6 +49,7 @@ class Text:
     words: list = field(default_factory=list)
     spans: list = field(default_factory=list)    # per word, see textfit.word_spans
     nudges: list = field(default_factory=list)   # per word (dx, dy, scale), see textfit.nudge_words
+    weights: list = field(default_factory=list)  # per word, where a line mixes them
     em_ascent: float = 0.0        # the font's layout ascent per px of size
 
     @property
@@ -215,6 +216,8 @@ def words_html(t, style, depth):
             st.append(f"top:{dy}px")
         if abs(letter) >= 0.01:
             st.append(f"letter-spacing:{px(letter)}")
+        if t.weights and t.weights[i] != t.weight:
+            st.append(f"font-weight:{t.weights[i]}")
         if c != base:
             st.append(f"color:{rgb(c)}")
         parts.append(f'<span class="w" style="{";".join(st)}">{escape(w.text)}'
@@ -229,9 +232,13 @@ def children_html(rasters, containers, texts, depth):
     return "".join(out)
 
 
+def used_weights(texts):
+    return sorted({w for t in texts for w in (t.weight, *t.weights)}) or [400]
+
+
 def document(background, roots, rasters, texts, title="Generated page", weights=None, fonts=None):
     top_rasters, top_texts = attach(roots, rasters, texts)
-    weights = weights or sorted({t.weight for t in texts}) or [400]
+    weights = weights or used_weights(texts)
     css = f"""{font_faces(weights, fonts)}
 html,body{{margin:0;padding:0}}
 body{{position:relative;width:1536px;height:864px;overflow:hidden;background:{background};
