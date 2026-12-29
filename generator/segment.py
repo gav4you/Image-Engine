@@ -139,7 +139,8 @@ def split_component(plate, lab, index, sl, next_label):
     crit = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 20, 0.5)
     # k-means++ seeds from OpenCV's process-wide generator: without a reset the
     # same page split differently depending on the pages built before it in
-    # the process. Ten attempts make the result depend little on the seed.
+    # the process. The seed still matters: some components have two
+    # near-equal cuts, and ten attempts do not always find the same one.
     cv2.setRNGSeed(0)
     _, _, centres = cv2.kmeans(sample, 2, None, crit, 10, cv2.KMEANS_PP_CENTERS)
     if np.abs(centres[0] - centres[1]).max() <= 6:

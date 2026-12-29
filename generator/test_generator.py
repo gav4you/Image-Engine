@@ -172,6 +172,97 @@ class RasterBoxTests(unittest.TestCase):
         self.assertEqual(out, [(250, 72, 1536, 417)])
 
 
+class GrowRastersTests(unittest.TestCase):
+    """A photo (0, 0, 400, 100) on a 400x300 page, with a fade below it."""
+
+    PAGE, FADE, CARD = (248, 249, 251), (205, 208, 220), (252, 253, 254)
+    PHOTO = (0, 0, 400, 100)
+
+    def scene(self, fade, cards, size=(300, 400)):
+        """The plate (page, fade, cards) and the render, which lacks the fade."""
+        render = canvas(self.PAGE, size)
+        plate = render.copy()
+        x0, y0, x1, y1 = fade
+        plate[y0:y1, x0:x1] = self.FADE
+        for x0, y0, x1, y1 in cards:
+            plate[y0:y1, x0:x1] = render[y0:y1, x0:x1] = self.CARD
+        return plate, render, [segment.Container(c, segment.Fill("solid", self.CARD)) for c in cards]
+
+    def grow(self, box, plate, render, containers, glyphs=None):
+        return segment.grow_rasters([box], containers, plate, render, glyphs)[0]
+
+    def test_fade_under_a_row_of_cards_joins_the_photo(self):
+        # The cards already lie on the photo, so its fade shows only between
+        # them. The photo takes the fade over and stops where the fade ends.
+        cards = [(x, 80, x + 90, 180) for x in (20, 150, 280)]
+        plate, render, containers = self.scene((0, 100, 400, 140), cards)
+        self.assertEqual(self.grow(self.PHOTO, plate, render, containers), (0, 0, 400, 140))
+
+    def test_crosses_rows_that_cards_almost_cover(self):
+        # Between y=100 and 130 only 40 of 400 pixels are free: too few to
+        # judge by, so the photo looks past the cards and finds more fade.
+        cards = [(0, 80, 180, 130), (220, 80, 400, 130)]
+        plate, render, containers = self.scene((0, 130, 400, 150), cards)
+        self.assertEqual(self.grow(self.PHOTO, plate, render, containers), (0, 0, 400, 150))
+
+    def test_pictures_on_cards_do_not_count(self):
+        # The fade ends at y=120. The cards run on, and hold pictures that the
+        # containers do not explain either; those belong to the cards.
+        cards = [(x, 80, x + 100, 180) for x in (20, 150, 280)]
+        plate, render, containers = self.scene((0, 100, 400, 120), cards)
+        for x0, y0, x1, y1 in cards:
+            plate[y0 + 10:y1 - 10, x0 + 5:x1 - 5] = (90, 120, 60)
+        self.assertEqual(self.grow(self.PHOTO, plate, render, containers), (0, 0, 400, 120))
+
+    def test_stops_after_its_reach(self):
+        plate, render, containers = self.scene((0, 100, 400, 300), [])
+        self.assertEqual(self.grow(self.PHOTO, plate, render, containers), (0, 0, 400, 164))
+
+    def test_removed_text_on_a_card_does_not_pull_a_picture(self):
+        # An icon above a label on a card. Inpainting leaves a smudge where
+        # the letters were; growing over it would cover the live text.
+        card, icon, label = (0, 0, 200, 200), (60, 30, 140, 90), (60, 90, 140, 110)
+        plate, render, containers = self.scene((0, 0, 0, 0), [card])
+        x0, y0, x1, y1 = label
+        plate[y0:y1, x0:x1] = self.FADE
+        glyphs = np.zeros(plate.shape[:2], bool)
+        glyphs[y0:y1, x0:x1] = True
+        self.assertEqual(self.grow(icon, plate, render, containers, glyphs), icon)
+        # The same smudge counts when it is not known to be text.
+        self.assertEqual(self.grow(icon, plate, render, containers), (60, 30, 140, 110))
+
+    def test_solid_cards_ahead_stop_it_once_they_span_half(self):
+        # The fade runs on between the cards below, which start at y=120.
+        fade = (0, 100, 400, 150)
+        wide = self.scene(fade, [(0, 120, 110, 220), (200, 120, 310, 220)])
+        self.assertEqual(self.grow(self.PHOTO, *wide), (0, 0, 400, 120))
+        narrow = self.scene(fade, [(0, 120, 80, 220), (200, 120, 280, 220)])
+        self.assertEqual(self.grow(self.PHOTO, *narrow), (0, 0, 400, 150))
+
+    def test_stays_inside_the_card_that_holds_it(self):
+        plate, render, containers = self.scene((0, 0, 0, 0), [(40, 40, 240, 180)])
+        plate[60:, :] = self.FADE
+        self.assertEqual(self.grow((40, 60, 240, 150), plate, render, containers),
+                         (40, 60, 240, 180))
+
+    def test_every_side_grows_and_stops_alike(self):
+        # The same fade and blocking cards, turned so that each side faces them.
+        size = 400
+        fade, cards = (100, 200, 300, 260), [(100, 230, 180, 330), (200, 230, 280, 330)]
+
+        def turn(box, times):
+            for _ in range(times):          # a quarter turn anticlockwise, as np.rot90
+                x0, y0, x1, y1 = box
+                box = (y0, size - x1, y1, size - x0)
+            return box
+
+        for side, times in (("bottom", 0), ("right", 1), ("top", 2), ("left", 3)):
+            with self.subTest(side=side):
+                scene = self.scene(turn(fade, times), [turn(c, times) for c in cards], (size, size))
+                self.assertEqual(self.grow(turn((100, 100, 300, 200), times), *scene),
+                                 turn((100, 100, 300, 230), times))
+
+
 class TextTests(unittest.TestCase):
     class Word:
         def __init__(self, text, ink):
