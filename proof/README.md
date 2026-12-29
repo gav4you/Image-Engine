@@ -8,6 +8,7 @@ folder counts those faults one by one, on designs that the generator was not mad
     python proof/run.py NAME ...           # some of them (python proof/pages.py --list)
     python proof/run.py --reader ppocr     # with the other text reader
     python proof/run.py --dorshav          # the four DorShav designs
+    python proof/run.py --labels FOLDER    # other designs with hand-made answers
     python proof/run.py --rescore          # judge finished builds again after a change here
     python -m unittest discover -s proof   # planted faults: the score has to find them
 
@@ -24,7 +25,7 @@ template's own code, and the page that the generator makes is read in the same w
 text reader takes part in judging, so none can mark its own work.
 
 The DorShav designs have no code. Their words and boxes were written down by hand
-(`labels/`). Pictures and icons have no right answers there, so damage to them counts as
+(`labels/`; a `"picture"` in such a file says where another design is). Pictures and icons have no right answers there, so damage to them counts as
 a blemish.
 
 ## What counts
@@ -46,24 +47,25 @@ Templates were dealt out by the checksum of their name, not by how they look. Th
 pages were opened once by a script that printed only how many words, boxes and pictures
 each has, to be sure that they load.
 
-## Where it stood at the start (29 practice pages, 29 December 2026)
+## Where it stands (1893a4e, 29 December 2026)
 
 | | Tesseract | PP-OCRv6 |
 |---|---|---|
-| Words right, of 1958 | 1474 (75.3%) | 1673 (85.4%) |
-| Boxes right, of 284 | 154 (54.2%) | 170 (59.9%) |
-| Pictures right, of 262 | 240 (91.6%) | 230 (87.8%) |
-| Faults | 752 | 581 |
-| Faults to be seen | 413 | 420 |
+| **29 practice pages:** words right, of 1945 | 1472 (75.7%) | 1671 (85.9%) |
+| Boxes right, of 295 | 156 (52.9%) | 173 (58.6%) |
+| Pictures right, of 256 | 234 (91.4%) | 224 (87.5%) |
+| Faults, and how many can be seen | 733, 383 | 533, 364 |
 | Pages without a fault | 0 | 1 |
+| **Four DorShav designs:** words right, of 783 | 662 (84.5%) | 696 (88.9%) |
+| Boxes right, of 120 | 62 (51.7%) | 59 (49.2%) |
+| Faults, and how many can be seen | 257, 164 | 215, 138 |
 
-No page crashed. PP-OCRv6 turns far more words into real text, but the page doesn't look
-better for it: more words are extra (52 instead of 18) and more icons are read as words
-(11 instead of 5), and about as many words are drawn badly (128 and 139).
-Tesseract ran at 0b73b1e and PP-OCRv6 at 6afa918; the generator was the same in both.
+No page crashed. PP-OCRv6 turns many more words into real text, but the page looks only a
+little better for it: about as many words are drawn badly (127 and 139), and more icons are
+read as words (14 and 5).
 
-The four DorShav designs with Tesseract: 661 of 783 words (84.4%), 60 of 120 boxes
-(50.0%), 259 faults, 166 of them to be seen.
+Two earlier counts were too high because of mistakes in this score, now mended: labels
+inside charts and hints that the design hides were counted as faults of the page.
 
 ## What this doesn't show
 
@@ -71,6 +73,9 @@ The four DorShav designs with Tesseract: 661 of 783 words (84.4%), 60 of 120 box
   colours. The DorShav designs cover some of that, with only four pages.
 - The limits for "looks different" were set by eye by one judge, on practice pages. Near
   the limit some marked words are only a little uneven.
+- A digit drawn like another one is looked for by its shape (`digits.py`). Of all single
+  swaps in three typefaces it finds about nine in ten; a 6 or 9 that looks like an 8, or a 5
+  like a 9, can slip through. On the pages above it marked a few numbers that are fine.
 - A word that is evenly bolder or thinner than in the design is not a fault yet.
 - Only the first screen of each page is used, in six sizes from phone to desktop.
 - Whether buttons work, and how the page behaves at another width, isn't tested.
