@@ -8,6 +8,7 @@ words     misread     another word stands in its place, or a joined or cut one
           missing     it is gone
           moved       right, but visibly out of place or of another size
           colour      right, but in another colour
+          digit       right in the code, but a digit in it is drawn like another one
           drawn       right in the code, but its letters look wrong: garbled, mixed or badly spaced
           extra       a word that the design doesn't have
           icon        a picture, icon or emoji that became a word
@@ -31,6 +32,7 @@ the truth) the kinds without right answers are left out, not counted as right.
 import cv2
 import numpy as np
 
+import digits
 from scene import area, iou, overlap, whole
 
 FOUND_IOU, FOUND_PX = 0.9, 2      # a box is found at this overlap, or with every edge this close
@@ -159,6 +161,7 @@ def spacing(t, T, P):
 def words(truth, page, seen, faults):
     T, P, size = truth["words"], page["words"], truth["size"]
     right, best, used = match_words(T, P)
+    examples = digits.known(truth)
     wrong = []
     good = 0
     for i, t in enumerate(T):
@@ -174,6 +177,8 @@ def words(truth, page, seen, faults):
                 faults.append(fault("words", "moved", b, t["text"]))
             elif colour_gap(t["colour"], p["colour"]) > 20:
                 faults.append(fault("words", "colour", b, t["text"]))
+            elif odd := digits.wrong(truth, page, t, p, examples):
+                faults.append(fault("words", "digit", b, f"{t['text']}: {odd}"))
             elif likeness(truth, page, b, p["box"]) < ALIKE:
                 faults.append(fault("words", "drawn", b, t["text"]))
             else:

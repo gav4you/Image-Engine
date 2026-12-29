@@ -3,6 +3,7 @@
     python proof/run.py                       the practice pages
     python proof/run.py NAME ...              some of them
     python proof/run.py --dorshav             the four DorShav designs (hand-made answers)
+    python proof/run.py --labels FOLDER       other designs with hand-made answers
     python proof/run.py --final "WHY"         the final test: see README.md first
     python proof/run.py --part 1/3            every third page, to share the work
 
@@ -41,10 +42,13 @@ def load(folder):
     return truth
 
 
-def labelled(name):
-    """The scene of a design without code, from the answers written down by hand."""
-    truth = json.loads((HERE / "labels" / f"{name}.json").read_text(encoding="utf-8"))
-    source = HERE.parent / "fixtures" / "source-of-truth" / DORSHAV[name]
+def labelled(name, folder=HERE / "labels"):
+    """The scene of a design without code, from the answers written down by hand.
+
+    "picture" in the file says where the design is, seen from the file.
+    """
+    truth = json.loads((folder / f"{name}.json").read_text(encoding="utf-8"))
+    source = folder / truth["picture"] if "picture" in truth else HERE.parent / "fixtures" / "source-of-truth" / DORSHAV[name]
     truth["frame"] = np.asarray(Image.open(source).convert("RGB"))
     truth.setdefault("ignore", [])
     for kind in ("words", "boxes", "pictures"):
@@ -131,6 +135,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("only", nargs="*")
     ap.add_argument("--dorshav", action="store_true")
+    ap.add_argument("--labels", metavar="FOLDER", type=Path, help="a folder of NAME.json files made by hand")
     ap.add_argument("--final", metavar="WHY")
     ap.add_argument("--part", default="1/1")
     ap.add_argument("--summary", action="store_true", help="only sum up the pages that are built already")
@@ -138,12 +143,16 @@ def main():
     ap.add_argument("--reader", choices=ocr.READERS, default="tesseract")
     ap.add_argument("--out")
     args = ap.parse_args()
-    group = "final" if args.final else "dorshav" if args.dorshav else "practice"
+    if sum(map(bool, (args.final, args.dorshav, args.labels))) > 1:
+        ap.error("choose one of --final, --dorshav and --labels")
+    group = "final" if args.final else "dorshav" if args.dorshav else args.labels.resolve().name if args.labels else "practice"
     out = Path(args.out) if args.out else pages.CACHE / f"{group}-{args.reader}"
     if args.final and args.only:
         ap.error("the final test runs on all its pages")
     if args.dorshav:
         jobs = [(n,) for n in DORSHAV]
+    elif args.labels:
+        jobs = [(f.stem,) for f in sorted(args.labels.glob("*.json"))]
     else:
         jobs = pages.listed(final=bool(args.final))
     if args.only:
@@ -164,6 +173,8 @@ def main():
             for name, *where in jobs[k - 1::n]:
                 if args.dorshav:
                     truth = labelled(name)
+                elif args.labels:
+                    truth = labelled(name, args.labels)
                 else:
                     kept = pages.CACHE / group / name
                     if not (kept / "truth.json").exists():

@@ -94,10 +94,29 @@ class PlantedFaults(unittest.TestCase):
         got = self.faults(PAGE.replace("lessons", "lesions"))
         self.assertIn(("misread", "lessons -> lesions"), [(f["kind"], f["text"]) for f in got])
 
+    def test_gradient_words_and_thin_charts_are_known(self):
+        chart = ("<svg style='position:absolute;left:500px;top:480px' width='300' height='100'>"
+                 "<path d='M0 99H300' stroke='#999'/><text x='10' y='40' font-size='14'>Axis</text></svg>")
+        gradient = ("#head{color:transparent;background:linear-gradient(90deg,#00f,#f00);"
+                    "-webkit-background-clip:text}</style>")
+        page = add(chart).replace("</style>", gradient, 1)
+        got = self.look(page)
+        self.assertEqual(sum(w["text"] == "Weekly" for w in got["words"]), 1)
+        self.assertIn("drawing", [p["kind"] for p in got["pictures"]])
+        self.assertEqual(score.compare(got, got)["faults"], [])
+
     def test_lost_space(self):
         got = [(f["kind"], f["text"]) for f in self.faults(PAGE.replace("more lessons", "morelessons"))]
         self.assertIn(("misread", "more (space)"), got)
         self.assertIn(("misread", "lessons (space)"), got)
+
+    def test_digit_drawn_like_another(self):
+        for wrong in ("15%", "72%", "13%"):
+            page = self.look(PAGE.replace("12%", wrong))
+            for w in page["words"]:
+                if w["text"] == wrong:
+                    w["text"] = "12%"              # the code is right, only the drawing isn't
+            self.assertIn("digit", [f["kind"] for f in score.compare(self.truth, page)["faults"]], wrong)
 
     def test_lost_percent_sign(self):
         self.assertIn("misread", [f["kind"] for f in self.faults(PAGE.replace("12% more", "12 more"))])

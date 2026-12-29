@@ -1,0 +1,124 @@
+"""Does every digit of the page still look like the digit in the design?
+
+One wrong digit changes a price or a phone number, yet a 6 drawn like a 5 differs from it
+by a few pixels, less than two typefaces differ. So each digit drawn in the page is held
+against its own original and against every other digit: the design's own and a plain set.
+It is wrong when it looks clearly more like another digit than like its original.
+"""
+import io
+from functools import lru_cache
+from pathlib import Path
+
+import cv2
+import numpy as np
+from fontTools.ttLib import TTFont
+from PIL import Image, ImageDraw, ImageFont
+
+FONTS = Path(__file__).resolve().parent.parent / "generator" / "fonts"
+HIGH, WIDE = 24, 24
+CLEARLY = 0.72         # how much nearer another digit has to be
+
+
+def ink(frame, box):
+    x0, y0, x1, y1 = (int(v) for v in box)
+    crop = frame[max(0, y0 - 1):y1 + 1, max(0, x0 - 1):x1 + 1].astype(np.float32)
+    if min(crop.shape[:2]) < 4:
+        return None
+    ground = np.median(np.concatenate([crop[0], crop[-1]]), axis=0)
+    crop = np.abs(crop - ground).max(axis=2)
+    return np.clip(crop / max(np.percentile(crop, 98), 1), 0, 1)
+
+
+def shape(m):
+    """One letter's ink at a fixed height, in the middle of a fixed square."""
+    ys, xs = np.nonzero((m > 0.3).any(axis=1))[0], np.nonzero((m > 0.15).any(axis=0))[0]
+    if len(ys) < 4:
+        return None
+    m = m[:, xs[0]:xs[-1] + 1]
+    m = m[ys[0]:ys[-1] + 1]
+    w = max(1, min(WIDE, round(m.shape[1] * HIGH / m.shape[0])))
+    out = np.zeros((HIGH, WIDE), np.float32)
+    left = (WIDE - w) // 2
+    out[:, left:left + w] = cv2.resize(m, (w, HIGH), interpolation=cv2.INTER_AREA if m.shape[0] > HIGH else cv2.INTER_LINEAR)
+    return cv2.GaussianBlur(out, (0, 0), 1.0)
+
+
+def cut(frame, word):
+    """{position: (digit, shape)} for a word whose letters stand apart, else {}."""
+    if not any(c in "0123456789" for c in word["text"]):
+        return {}
+    m = ink(frame, word["box"])
+    if m is None:
+        return {}
+    for level in (0.15, 0.3, 0.45):
+        on = np.concatenate([[False], (m > level).any(axis=0), [False]]).astype(int)
+        runs = list(zip(np.nonzero(np.diff(on) == 1)[0], np.nonzero(np.diff(on) == -1)[0]))
+        if len(runs) == len(word["text"]):
+            break
+    else:                                      # small letters touch: cut near where a plain font ends each one
+        ends = np.cumsum([advance(c) for c in word["text"]])
+        ends = ends / ends[-1] * m.shape[1]
+        rows, at = m.sum(axis=0), [0]
+        for e in ends[:-1]:
+            near = [x for x in range(int(e) - 1, int(e) + 3) if at[-1] + 2 <= x < m.shape[1] - 1]
+            if not near:
+                return {}
+            at.append(min(near, key=lambda x: (rows[x], abs(x - e))))
+        runs = list(zip(at, at[1:] + [m.shape[1]]))
+    found = {i: (c, shape(m[:, a:b])) for i, (c, (a, b)) in enumerate(zip(word["text"], runs)) if c in "0123456789"}
+    return {i: v for i, v in found.items() if v[1] is not None}
+
+
+def apart(a, b):
+    """How different two shapes are, whatever their weight and a pixel of place."""
+    b = b ** min(np.linspace(0.6, 1.6, 9), key=lambda g: abs((b ** g).sum() - a.sum()))
+    return min(float(np.abs(a - np.roll(b, (dy, dx), (0, 1))).mean()) for dy in (-1, 0, 1) for dx in (-1, 0, 1))
+
+
+@lru_cache
+def plain_font(weight, size):
+    font = TTFont(FONTS / f"IESans-{weight}.woff2")
+    font.flavor = None
+    raw = io.BytesIO()
+    font.save(raw)
+    raw.seek(0)
+    return ImageFont.truetype(raw, size)
+
+
+@lru_cache
+def advance(c):
+    return max(plain_font(400, 100).getlength(c), 1)
+
+
+@lru_cache
+def plain_digits():
+    out = []
+    for weight in (400, 700):
+        for size in (15, 30):
+            pen = plain_font(weight, size)
+            for d in "0123456789":
+                im = Image.new("L", (60, 60), 0)
+                ImageDraw.Draw(im).text((10, 10), d, font=pen, fill=255)
+                m = np.asarray(im, np.float32) / 255
+                xs = np.nonzero((m > 0.15).any(axis=0))[0]
+                out.append((d, shape(m[:, xs[0]:xs[-1] + 1])))
+    return out
+
+
+def known(truth):
+    return plain_digits() + [v for w in truth["words"] for v in cut(truth["frame"], w).values()]
+
+
+def wrong(truth, page, t, p, examples):
+    """The first digit of the page's word p that looks like another one, as '6 like 5', or ''."""
+    was, now = cut(truth["frame"], t), cut(page["frame"], p)
+    for i in sorted(set(was) & set(now)):
+        d, original = was[i]
+        s = now[i][1]
+        own = apart(s, original)
+        if own < 0.02:
+            continue
+        other = min(((apart(s, e), k) for k, e in examples if k != d), default=(9, ""))
+        if other[0] < CLEARLY * own:
+            return f"{d} like {other[1]}"
+    return ""

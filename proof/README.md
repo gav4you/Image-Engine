@@ -46,15 +46,24 @@ Templates were dealt out by the checksum of their name, not by how they look. Th
 pages were opened once by a script that printed only how many words, boxes and pictures
 each has, to be sure that they load.
 
-## Where it stood at the start (commit 0b73b1e, Tesseract, 29 practice pages)
+## Where it stood at the start (29 practice pages, 29 December 2026)
 
-| | Right | Of | Share | Worst page |
-|---|---|---|---|---|
-| Words | 1474 | 1958 | 75.3% | 39.6% |
-| Boxes | 154 | 284 | 54.2% | 0% |
-| Pictures | 240 | 262 | 91.6% | 0% |
+| | Tesseract | PP-OCRv6 |
+|---|---|---|
+| Words right, of 1958 | 1474 (75.3%) | 1673 (85.4%) |
+| Boxes right, of 284 | 154 (54.2%) | 170 (59.9%) |
+| Pictures right, of 262 | 240 (91.6%) | 230 (87.8%) |
+| Faults | 752 | 581 |
+| Faults to be seen | 413 | 420 |
+| Pages without a fault | 0 | 1 |
 
-No page crashed and no page was free of faults: 752 in all, 413 of them to be seen.
+No page crashed. PP-OCRv6 turns far more words into real text, but the page doesn't look
+better for it: more words are extra (52 instead of 18) and more icons are read as words
+(11 instead of 5), and about as many words are drawn badly (128 and 139).
+Tesseract ran at 0b73b1e and PP-OCRv6 at 6afa918; the generator was the same in both.
+
+The four DorShav designs with Tesseract: 661 of 783 words (84.4%), 60 of 120 boxes
+(50.0%), 259 faults, 166 of them to be seen.
 
 ## What this doesn't show
 

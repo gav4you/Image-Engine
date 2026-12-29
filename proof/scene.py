@@ -89,7 +89,7 @@ COLLECT = r"""() => {
         ignore.push(seen); continue;
       }
       words.push({text: same ? text.substr(m.index, m[0].length) : styled(m[0], s), box: whole,
-                  open: m.index === 0, close: m.index + m[0].length === raw.length});
+                  painted: s.webkitBackgroundClip === 'text' ? tag(el) : null, open: m.index === 0, close: m.index + m[0].length === raw.length});
     }
   }
   const pen = document.createElement('canvas').getContext('2d');
@@ -117,6 +117,10 @@ COLLECT = r"""() => {
     if (name === 'INPUT' && !['hidden', 'image', 'date', 'time', 'number', 'month', 'week', 'datetime-local'].includes(type)) value = el.value || el.placeholder;
     if (name === 'SELECT' && el.selectedOptions.length && !el.multiple && el.size < 2) value = el.selectedOptions[0].text.trim();
     if (type === 'password' && el.value) value = null;
+    // A floating label hides its field's hint until someone types there.
+    const hint = getComputedStyle(el, '::placeholder');
+    const hidden = !el.value && value && (/, 0\)$|transparent/.test(hint.color) || parseFloat(hint.opacity) === 0);
+    if (hidden) value = null;
     const field = ['INPUT', 'SELECT', 'TEXTAREA'].includes(name);
     if (value && value.trim()) {
       const f = k => parseFloat(s[k]) || 0;
@@ -135,7 +139,7 @@ COLLECT = r"""() => {
         if (b > r + 1 || area(cut(w, clip(el))) < 0.97 * area(w)) ignore.push(cut(w, clip(el)));
         else words.push({text: m[0], box: w, open: false, close: false});
       }
-    } else if (field) ignore.push(box);
+    } else if (field && !hidden) ignore.push(box);
     for (const p of ['::before', '::after']) {
       const q = getComputedStyle(el, p), c = q.content;
       if (!c || ['none', 'normal', '""', "''"].includes(c) || q.display === 'none') continue;
@@ -233,7 +237,8 @@ def edged(frame, changed, box, share=0.6):
         if (outside >= 0).all():
             seen = np.abs(inside - outside).max(axis=(0, 2)) >= 2
             # The ends of a pill are round: only a short part of them touches its box.
-            if drawn.mean() < 0.15 or seen[drawn].mean() < share:
+            # A photo in a card can cover a whole side; then the photo's edge is the card's.
+            if (seen[drawn] if drawn.mean() >= 0.15 else seen).mean() < share:
                 return False
         f, c = np.rot90(f), np.rot90(c)
     return True
@@ -249,12 +254,23 @@ def read(browser):
     text = change(frame, bare)
     mask = text >= 16
 
+    def switched(items, name):
+        """The screenshot's change when these things alone are switched off."""
+        ids = [i["id"] for i in items]
+        browser.evaluate(SWITCH, [ids, name, True])
+        off = browser.capture()
+        browser.evaluate(SWITCH, [ids, name, False])
+        return change(frame, off)
+
     scene = dict(size=size, frame=frame, words=[], boxes=[], pictures=[],
                  ignore=[whole(b, size) for b in found["ignore"]])
     left = mask.copy()          # text pixels that no word accounts for
     for w in join(found["words"]):
         box = whole(w["box"], size)
-        tight = ink(mask, box)
+        tight, shape = ink(mask, box), text
+        if tight is None and w.get("painted"):    # letters cut out of a gradient have no colour of their own
+            shape = switched([dict(id=w["painted"])], "pf-paint")
+            tight = ink(shape >= 16, box)
         left[box[1]:box[3], box[0]:box[2]] = False
         if tight is None:
             continue
@@ -266,7 +282,7 @@ def read(browser):
             scene["ignore"].append(box)
             continue
         x0, y0, x1, y1 = tight
-        t = text[y0:y1, x0:x1]
+        t = shape[y0:y1, x0:x1]
         core = t >= max(16, np.percentile(t, 90))
         colour = np.median(frame[y0:y1, x0:x1][core], axis=0)
         scene["words"].append(dict(text=plain(w["text"]), box=tight, colour=[int(v) for v in colour]))
@@ -286,20 +302,13 @@ def read(browser):
         else:
             scene["pictures"].append(dict(box=tight, kind="icon"))
 
-    def switched(item, name):
-        """The screenshot's change around item when it alone is switched off."""
-        browser.evaluate(SWITCH, [[item["id"]], name, True])
-        off = browser.capture()
-        browser.evaluate(SWITCH, [[item["id"]], name, False])
-        return change(frame, off)
-
     for p in found["pictures"]:
         box = whole(p["box"], size)
         x0, y0, x1, y1 = box
         if area(box) < 25:
             continue
-        c = switched(p, p["by"])[y0:y1, x0:x1] >= 4
-        if c.mean() < 0.03:
+        c = switched([p], p["by"])[y0:y1, x0:x1] >= 4
+        if c.sum() < 30 or c.mean() < 0.03 and p["kind"] != "drawing":     # a chart can be thin lines only
             continue
         ys, xs = np.nonzero(c)
         tight = (x0 + int(xs.min()), y0 + int(ys.min()), x0 + int(xs.max()) + 1, y0 + int(ys.max()) + 1)
@@ -315,7 +324,9 @@ def read(browser):
             continue
         if any(max(abs(p - q) for p, q in zip(box, o["box"])) <= 2 for o in scene["boxes"]):
             continue
-        if edged(frame, switched(b, "pf-paint"), box):
+        # Two things in the same place hide each other: they are one box to the eye.
+        same = [o for o in found["boxes"] if max(abs(p - q) for p, q in zip(b["box"], o["box"])) <= 1]
+        if edged(frame, switched(same, "pf-paint"), box):
             scene["boxes"].append(dict(box=box))
     return scene
 
