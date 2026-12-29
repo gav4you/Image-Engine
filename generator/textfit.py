@@ -471,7 +471,7 @@ def nudge_words(browser, make_html, source, texts, rounds=2):
         return float(np.mean([local(frame, b) for _, _, b, _ in jobs])) if jobs else 0.0
 
     full = browser.render(make_html(texts))
-    history, kept = [mean_local(full)], 0
+    history, kept = [mean_local(full)], set()
     for _ in range(rounds):
         html = make_html(texts)
         bare = browser.render(with_css(html, HIDE_TEXT)).astype(np.float32)
@@ -507,10 +507,10 @@ def nudge_words(browser, make_html, source, texts, rounds=2):
         reverted = 0
         for t, i, box, old, _ in proposals:
             if local(after, box) < local(full, box):
-                kept += 1
+                kept.add((id(t), i))
             else:
                 t.nudges[i] = old
                 reverted += 1
         full = browser.render(make_html(texts)) if reverted else after
         history.append(mean_local(full))
-    return texts, history, kept
+    return texts, history, len(kept)

@@ -172,6 +172,24 @@ class RasterBoxTests(unittest.TestCase):
         self.assertEqual(out, [(250, 72, 1536, 417)])
 
 
+class SplitTests(unittest.TestCase):
+    def test_a_split_does_not_depend_on_earlier_random_draws(self):
+        # Colours spread evenly round a circle can be cut in two along any
+        # diameter, so the cut follows k-means' random start.
+        turn = np.random.default_rng(1).uniform(0, 2 * np.pi, (40, 40))
+        plate = np.stack([128 + 60 * np.cos(turn), 128 + 60 * np.sin(turn),
+                          np.full(turn.shape, 128.0)], axis=2).astype(np.uint8)
+        cuts = []
+        for drawn in range(5):
+            cv2.setRNGSeed(100 + drawn)
+            lab = np.ones(turn.shape, np.int32)
+            segment.split_component(plate, lab, 1, (slice(0, 40), slice(0, 40)), 2)
+            cuts.append(lab)
+        self.assertGreater(len(np.unique(cuts[0])), 1)
+        for lab in cuts[1:]:
+            self.assertTrue(np.array_equal(lab, cuts[0]))
+
+
 class GrowRastersTests(unittest.TestCase):
     """A photo (0, 0, 400, 100) on a 400x300 page, with a fade below it."""
 
@@ -244,6 +262,33 @@ class GrowRastersTests(unittest.TestCase):
         plate[60:, :] = self.FADE
         self.assertEqual(self.grow((40, 60, 240, 150), plate, render, containers),
                          (40, 60, 240, 180))
+
+    def test_stays_inside_the_smallest_card_that_holds_it(self):
+        plate, render, containers = self.scene((0, 0, 0, 0), [(20, 20, 300, 280), (40, 40, 240, 180)])
+        plate[60:, :] = self.FADE
+        self.assertEqual(self.grow((40, 60, 240, 150), plate, render, containers),
+                         (40, 60, 240, 180))
+
+    def test_follows_a_faint_fade_but_not_noise(self):
+        for step, bottom in ((16, 140), (8, 100)):
+            with self.subTest(step=step):
+                plate, render, containers = self.scene((0, 0, 0, 0), [])
+                plate[100:140] = render[100:140] - step
+                self.assertEqual(self.grow(self.PHOTO, plate, render, containers), (0, 0, 400, bottom))
+
+    def test_needs_most_of_a_line(self):
+        for width, bottom in ((240, 140), (160, 100)):
+            with self.subTest(width=width):
+                scene = self.scene((0, 100, width, 140), [])
+                self.assertEqual(self.grow(self.PHOTO, *scene), (0, 0, 400, bottom))
+
+    def test_the_rim_of_removed_text_does_not_count(self):
+        # Inpainting smudges a little past the letters themselves.
+        plate, render, containers = self.scene((60, 90, 140, 110), [])
+        glyphs = np.zeros(plate.shape[:2], bool)
+        glyphs[92:108, 62:138] = True
+        icon = (60, 30, 140, 90)
+        self.assertEqual(self.grow(icon, plate, render, containers, glyphs), icon)
 
     def test_every_side_grows_and_stops_alike(self):
         # The same fade and blocking cards, turned so that each side faces them.
@@ -405,6 +450,65 @@ def chars_of(text, x=10.0, width=10.0, top=10.0, bottom=40.0):
             out.append((ch, 0.99, (x, top, x + width, bottom)))
         x += width
     return out
+
+
+class NudgeWordsTests(unittest.TestCase):
+    """nudge_words with a browser that draws each word as a soft blob."""
+
+    WORDS = ((40, 30), (110, 30))         # blob centres; the design has them 1px further right
+
+    class Browser:
+        def __init__(self, outer, obeys):
+            self.outer, self.obeys = outer, obeys
+
+        def render(self, html):
+            hidden = {textfit.HIDE_TEXT: (0, 1), textfit.HIDE_EVEN: (1,), textfit.HIDE_ODD: (0,)}
+            gone = [i for css, words in hidden.items() if css in html for i in words]
+            moves = [float(v) for v in re.search(r"moves=(\S+)", html).group(1).split(",")]
+            return self.outer.frame([move * way for move, way in zip(moves, self.obeys)], gone)
+
+    def frame(self, moves, gone=()):
+        yy, xx = np.mgrid[0:60, 0:160].astype(np.float32)
+        ink = np.zeros((60, 160), np.float32)
+        for i, ((cx, cy), dx) in enumerate(zip(self.WORDS, moves)):
+            if i not in gone:
+                ink += np.clip(7 - np.hypot(xx - cx - dx, yy - cy), 0, 1)
+        return (255 * (1 - ink[..., None].repeat(3, axis=2))).round().astype(np.uint8)
+
+    def nudge(self, obeys, rounds=2):
+        class Word:
+            def __init__(self, ink):
+                self.ink = ink
+        text = emit.Text([("one two", (0, 0, 0))], 30.0, 36.0, 400, 14.0,
+                         words=[Word((cx - 8, cy - 8, cx + 9, cy + 9)) for cx, cy in self.WORDS])
+
+        def html(texts):
+            return "moves=%s </head>" % ",".join(str(n[0]) for n in texts[0].nudges)
+        _, history, kept = textfit.nudge_words(self.Browser(self, obeys), html,
+                                               self.frame((1, 1)), [text], rounds)
+        return text.nudges, history, kept
+
+    def test_words_move_onto_the_design(self):
+        nudges, history, kept = self.nudge((1, 1))
+        for dx, dy, scale in nudges:
+            self.assertAlmostEqual(dx, 1.0, delta=0.13)
+            self.assertEqual(dy, 0)
+        self.assertLess(history[-1], 0.2 * history[0])
+        self.assertEqual(kept, 2)
+
+    def test_a_word_moved_in_two_rounds_counts_once(self):
+        # The page moves words only half as far as asked, so a second round follows.
+        nudges, _, kept = self.nudge((0.5, 0.5))
+        self.assertGreater(nudges[0][0], 1.3)
+        self.assertEqual(kept, 2)
+
+    def test_a_move_the_real_page_does_not_confirm_is_taken_back(self):
+        # The page moves the second word the wrong way.
+        nudges, history, kept = self.nudge((1, -1), rounds=1)
+        self.assertAlmostEqual(nudges[0][0], 1.0, delta=0.13)
+        self.assertEqual(nudges[1], (0.0, 0, 1.0))
+        self.assertEqual(kept, 1)
+        self.assertLess(history[-1], history[0])
 
 
 class GlyphMaskTests(unittest.TestCase):
@@ -583,7 +687,8 @@ class TypefaceTests(unittest.TestCase):
         region = np.zeros((60, 60), np.float32)
         region[15:45, 15:25] = 1.0
         ink = np.roll(np.roll(region, 5, axis=1), 2, axis=0)
-        moved = typeface.aligned(region, ink, 10)
+        moved, down = typeface.aligned(region, ink, 10)
+        self.assertEqual(down, 2)
         self.assertTrue(np.array_equal(moved > 0.5, ink > 0.5))
 
     def test_sound_rejects_another_character_or_a_split_one(self):
@@ -634,6 +739,79 @@ class TypefaceTests(unittest.TestCase):
         self.assertIn("IEPage", font["name"].getDebugName(1))
 
 
+class RebuildTests(unittest.TestCase):
+    """typeface.rebuild on letters drawn into a white picture, without a browser."""
+
+    SIZE, BASE, STEP = 40, 60, 60         # px: text size, baseline, distance between letters
+
+    def rebuild(self, letters):
+        """`letters`: (character the page has, function that draws the design's ink)."""
+        from PIL import Image, ImageDraw, ImageFont
+        import io
+        face = typeface.Face(400)
+        font = ImageFont.truetype(io.BytesIO(face.ttf), self.SIZE)
+        picture = Image.new("L", (self.STEP * (len(letters) + 1), 90), 0)
+        nodes = []
+        for i, (char, paint) in enumerate(letters):
+            pen = self.STEP * i + 30
+            paint(ImageDraw.Draw(picture), pen, font)
+            nodes.append(dict(size=self.SIZE, weight=400, color=[0, 0, 0], baseline=self.BASE,
+                              chars=[[char, pen, pen + font.getlength(char)]]))
+        ink = np.asarray(picture)[..., None].repeat(3, axis=2)
+
+        class Browser:
+            def fresh(self): pass                       # noqa: E704
+            def load(self, html): pass                  # noqa: E704
+            def evaluate(self, js): return nodes        # noqa: E704
+        fonts, report = typeface.rebuild(Browser(), "", 255 - ink, np.full_like(ink, 255))
+        return "".join(report["replaced"].get("400", "")), report["rejected"], fonts
+
+    def letter(self, char, up=0):
+        return lambda d, pen, font: d.text((pen, self.BASE - up), char, font=font, fill=255, anchor="ls")
+
+    def stem(self, wide=1.0, gap=0):
+        """An "l", its stem `wide` times as wide about its centre, with a gap across it."""
+        def paint(d, pen, font):
+            x0, y0, x1, y1 = typeface.Face(400).box("l")
+            k = self.SIZE / 2000
+            c, half = pen + (x0 + x1) / 2 * k, (x1 - x0) / 2 * k * wide
+            # Drawn at 8 times the size, for edges between pixels.
+            from PIL import Image
+            w, h = d.im.size
+            big = np.zeros((h * 8, 40 * 8), np.uint8)
+            left = int(c) - 20
+            big[round((self.BASE - y1 * k) * 8):round((self.BASE - y0 * k) * 8),
+                round((c - half - left) * 8):round((c + half - left) * 8)] = 255
+            middle = self.BASE * 8 - round((y0 + y1) / 2 * k * 8)
+            big[middle - gap * 4:middle + gap * 4] = 0
+            small = Image.fromarray(cv2.resize(big, (40, h), interpolation=cv2.INTER_AREA))
+            d.bitmap((left, 0), small, fill=255)
+        return paint
+
+    def test_letters_of_the_design_replace_the_stock_ones(self):
+        replaced, rejected, fonts = self.rebuild([(c, self.letter(c)) for c in "aln,"])
+        self.assertEqual((replaced, rejected), (",aln", []))
+        self.assertEqual(list(fonts), [400])
+
+    def test_a_character_off_its_baseline_keeps_the_stock_glyph(self):
+        # Ink that fits a comma but floats 5px up is part of another letter.
+        self.assertEqual(self.rebuild([(",", self.letter(",", up=1))])[:2], (",", []))
+        self.assertEqual(self.rebuild([(",", self.letter(",", up=5))])[:2], ("", [",400"]))
+
+    def test_a_broken_letter_keeps_the_stock_glyph(self):
+        self.assertEqual(self.rebuild([("l", self.stem())])[:2], ("l", []))
+        self.assertEqual(self.rebuild([("l", self.stem(gap=3))])[:2], ("", ["l400"]))
+
+    def test_a_letter_under_half_as_heavy_keeps_the_stock_glyph(self):
+        self.assertEqual(self.rebuild([("l", self.stem(0.6))])[:2], ("l", []))
+        self.assertEqual(self.rebuild([("l", self.stem(0.47))])[:2], ("", ["l400"]))
+
+    def test_two_samples_that_disagree_keep_the_stock_glyph(self):
+        same = [("l", self.stem(1.8)), ("l", self.stem(1.8))]
+        self.assertEqual(self.rebuild(same)[:2], ("l", []))
+        self.assertEqual(self.rebuild([("l", self.stem(0.7)), same[0]])[:2], ("", ["l400"]))
+
+
 def _browser_ready():
     if shutil.which("tesseract") is None:
         return False
@@ -680,6 +858,65 @@ class RoundTripTest(unittest.TestCase):
             self.assertIn(word, html)
         self.assertIn("engine test artifact", html)
         self.assertIn('name="robots" content="noindex"', html)
+
+    def test_pictures_settle_after_they_grow(self):
+        """A wide photo fades out behind a row of cards (as on the Student page).
+
+        Growing over the fade, it runs into a small picture lying there and
+        covers the flat pieces of fade between the cards. They must end up as
+        one picture with nothing left of the pieces.
+        """
+        from unittest import mock
+
+        from PIL import Image
+
+        from build import build
+        from render import Browser
+
+        rng = np.random.default_rng(0)
+
+        def noise(box, cell):
+            x0, y0, x1, y1 = box
+            small = rng.uniform(20, 200, ((y1 - y0) // cell, (x1 - x0) // cell, 3)).astype(np.float32)
+            return cv2.resize(small, (x1 - x0, y1 - y0), interpolation=cv2.INTER_NEAREST).astype(np.uint8)
+
+        photo, small, other = (0, 500, 1536, 640), (0, 655, 60, 685), (700, 260, 1000, 400)
+        # Stands in for a flat strip that patch_containers found below `other`,
+        # 5px away: the picture must reach it, or the page shows in between.
+        patch = segment.Container((700, 405, 1000, 480), segment.Fill("solid", (238, 241, 246)),
+                                  kind="patch")
+        with tempfile.TemporaryDirectory() as tmp, Browser() as browser:
+            browser.load(self.PAGE.format(fonts=emit.font_faces([400, 700])))
+            design = browser.capture().copy()
+            for y in range(640, 690):
+                t = (y - 640) / 50
+                design[y] = (1 - t) * np.array([150, 165, 190]) + t * np.array([205, 212, 226])
+            for box, cell in ((photo, 10), (small, 1), (other, 10)):
+                x0, y0, x1, y1 = box
+                design[y0:y1, x0:x1] = noise(box, cell)
+            for x in range(60, 1500, 240):
+                paint_round_rect(design, (x, 610, x + 190, 800), 14, (255, 255, 255))
+            path = Path(tmp) / "design.png"
+            Image.fromarray(design).save(path)
+            with mock.patch.object(segment, "patch_containers", return_value=[patch]):
+                _, report = build(path, None, browser=browser, log=lambda *_: None)
+
+        low = [b for b in report["raster_boxes"] if b[3] > 500]
+        self.assertEqual(len(low), 1, low)
+        x0, y0, x1, y1 = low[0]
+        self.assertEqual((x0, x1), (0, 1536))
+        self.assertLess(abs(y0 - 500), 3)
+        self.assertLess(abs(y1 - 690), 5)
+
+        def walk(nodes):
+            for n in nodes:
+                yield n["box"]
+                yield from walk(n["children"])
+        boxes = list(walk(report["container_tree"]))
+        self.assertGreaterEqual(sum(b[1] > 600 and b[3] > 790 for b in boxes), 6)   # the cards stay
+        pieces = [b for b in boxes if b[1] >= y0 and b[3] <= y1 and b[2] - b[0] < 60]
+        self.assertEqual(pieces, [])
+        self.assertEqual([b[3] for b in report["raster_boxes"] if 690 < b[0] < 710 and b[3] > 390], [405])
 
 
 if __name__ == "__main__":

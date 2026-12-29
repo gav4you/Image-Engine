@@ -42,6 +42,7 @@ OUTLIER = 2.5      # samples whose registered error exceeds this many medians ar
 SHARE = 0.25       # a kept part must lie this much on the IESans glyph laid on the template
 SPECK = 0.05       # and be at least this large against the glyph's largest part
 FAR = 14           # cells at 2x: and may not reach further from it than this
+DRIFT_Y = 1.5      # px a drawn glyph may lie above or below its baseline
 MIN_IOU = 0.4      # overlap a traced glyph needs with the IESans glyph laid on it
 DISAGREE = 0.02    # median registered error above which two or three samples disagree
 FULL_CONTRAST = 80.0   # ink-to-plate distance (RGB) at which a pixel counts fully
@@ -104,6 +105,7 @@ class Template:
     mass: float
     dropped: int = 0
     spread: float = 0.0     # median registered error of the samples kept
+    size: float = 0.0       # px, the smallest sample kept
     outline: list = field(default_factory=list)
 
 
@@ -269,7 +271,8 @@ def templates(samples, maps, faces):
         out.append(Template(char, weight, acc / np.maximum(tot, 1e-6),
                             tot / max(float(tot.max()), 1e-6), origin, len(kept),
                             sum(map(weight_of, kept)), len(group) - len(kept),
-                            float(np.median([s.error for s in kept]))))
+                            float(np.median([s.error for s in kept])),
+                            min(s.size for s in kept)))
     return out
 
 
@@ -279,14 +282,15 @@ def aligned(region, coverage, reach):
     A character drawn once or twice keeps the picture's offset from the
     page's pen, which can be a pixel or two when the word's letters drift.
     The neighbour tests in `glyph_mask` must look around the glyph where it
-    is, not where IESans would draw it.
+    is, not where IESans would draw it. Returns the moved region and how many
+    cells down it went.
     """
     ink = np.clip(coverage, 0.0, 1.0).astype(np.float32)
     padded = cv2.copyMakeBorder(ink, reach, reach, reach, reach, cv2.BORDER_CONSTANT, value=0)
     score = cv2.matchTemplate(padded, region.astype(np.float32), cv2.TM_CCORR_NORMED)
     dy, dx = np.unravel_index(int(np.argmax(score)), score.shape)
     move = np.float32([[1, 0, dx - reach], [0, 1, dy - reach]])
-    return cv2.warpAffine(region.astype(np.float32), move, (region.shape[1], region.shape[0]))
+    return cv2.warpAffine(region.astype(np.float32), move, (region.shape[1], region.shape[0])), dy - reach
 
 
 def glyph_mask(t, region, up=2, level=None):
@@ -427,11 +431,15 @@ def rebuild(browser, html, source, plate):
         if t.samples < MIN_SAMPLES or t.mass < MIN_MASS:
             continue
         face = faces[t.weight]
-        region = aligned(face.coverage(t.char, t.origin, t.coverage.shape), t.coverage, MARGIN // CELL)
+        region, down = aligned(face.coverage(t.char, t.origin, t.coverage.shape), t.coverage, MARGIN // CELL)
+        # Text sits on its baseline to within a pixel or so. A character that
+        # fits best further away has found another letter's ink: a comma, say,
+        # the stem of the letter before it.
+        astray = abs(down) * CELL * t.size / face.upem > DRIFT_Y
         # Two or three samples that disagree (a misread, or a letter far
         # from its pen) average into a double image, and are too few for
         # the outlier test in `register` to pick out the odd one.
-        if 1 < t.samples < 4 and t.spread > DISAGREE or not sound(*glyph_mask(t, region)):
+        if astray or 1 < t.samples < 4 and t.spread > DISAGREE or not sound(*glyph_mask(t, region)):
             report["rejected"].append(f"{t.char}{t.weight}")
             continue
         contours = trace(t, region)
