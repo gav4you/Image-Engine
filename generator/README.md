@@ -262,20 +262,17 @@ byte-identical to the ones built here.
 
 ## Results
 
-The generated rows are the CI run of c36c56a
-([run 50839552135](https://github.com/gav4you/Image-Engine/actions/runs/50839552135),
-2026-12-21): headless Chrome for Testing 158.0.8127.88, Playwright 1.55.0,
-Tesseract 5.3.4, Python 3.12, viewport 1536×864 at 1×. A local run on
-2026-12-29 with Chrome 159.0.8154.112 and Python 3.13 gave the same scores
-and byte-identical `render.png` files. The prototype rows are local. The
+The generated rows are a local run on 2026-12-29 with Chrome 159.0.8154.112,
+Playwright 1.55.0, Tesseract 5.3.4 and Python 3.13, viewport 1536×864 at 1×,
+read with text-reader. The prototype rows are local too. The
 references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 
 | Page | Kind | MAE | Raster coverage | Text recall | Matched text area | Text offset | Text colour ΔE00 | DOM text chars |
 |---|---|---|---|---|---|---|---|---|
-| Student `21320(7).webp` | generated | **4.313** | 30.9% | **91.8%** | 97.5% | **0.65 px** | **2.02** | 947 |
-| Teacher `21325(7).webp` | generated | **4.884** | 31.3% | **96.3%** | 98.5% | **0.54 px** | **2.06** | 1190 |
-| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.646** | 31.2% | **96.5%** | 94.6% | **0.52 px** | **1.84** | 878 |
-| Staff `21327(1).webp` | engine test artifact (holdout) | **5.097** | 30.3% | **91.4%** | 94.1% | **0.88 px** | **2.17** | 1313 |
+| Student `21320(7).webp` | generated | **4.039** | 28.9% | **92.3%** | 96.3% | **0.66 px** | **2.08** | 969 |
+| Teacher `21325(7).webp` | generated | **4.653** | 31.0% | **95.9%** | 94.3% | **0.42 px** | **2.07** | 1213 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.582** | 31.9% | **96.5%** | 96.0% | **0.42 px** | **1.79** | 896 |
+| Staff `21327(1).webp` | engine test artifact (holdout) | **4.633** | 30.1% | **91.4%** | 95.1% | **1.10 px** | **1.99** | 1330 |
 | Student v25 | hand-made prototype | 19.535 | 7.3% | 48.0% | 93.7% | 14.12 px | 4.60 | 1081 |
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.1% | 94.4% | 13.44 px | 5.10 | 1284 |
 
@@ -285,7 +282,7 @@ change what the page says (see *Known failures*). Compare the pages by eye
 as well.
 
 The word scores (see the scoring contract) agree with MAE and text recall.
-The generated pages' words sit on average under a pixel from the
+The generated pages' words sit on average about a pixel or less from the
 reference's words and differ in colour by about 2 ΔE00. The prototypes' words are 13–15 px away
 and about 5 ΔE00 off. Matched text area hardly separates the pages
 (94–99%): it counts a word as matched anywhere within 154 px, and the
@@ -322,7 +319,7 @@ such differences.
 
 The `visual/` optimiser's best CSS refinements of the prototypes score
 15.99 (Student) and 20.14 (Teacher). On the two roles with prototypes, the
-generated pages have 4.5 and 5.4 times lower MAE than the prototypes and
+generated pages have 4.8 and 5.6 times lower MAE than the prototypes and
 1.9 and 3.0 times their text recall. The holdouts score in the same range
 as Student and Teacher. Up to the weight step described below, the method
 was tuned on those two pages only; see the next section for what was
@@ -332,11 +329,13 @@ The cost is raster coverage. About 31% of each generated frame is image,
 against 7% and 23% for the prototypes. The hero photograph alone is about
 25% of the frame. The rest is course thumbnails, avatars and icons.
 
-A page builds in 31–39 s here and 47–60 s on CI. Of the local time: OCR 2–3 s, segmentation 2.5–3 s, images 0.5 s,
+With text-reader a page takes 55–65 s here with another job running beside
+it, of which the reading is 22–36 s. The parts below were timed with
+Tesseract, at 31–39 s a page here and 47–60 s on CI: OCR 2–3 s, segmentation 2.5–3 s, images 0.5 s,
 text fitting 9–10 s, word moves 5–6 s, rebuilding the lettering 8–11 s and
 evaluation 5–8 s. Each page is 0.9–1.0 MB because the images are lossless
-and the fonts are embedded. A page has 27–41 containers, 64–125 images and
-74–116 text elements.
+and the fonts are embedded. A page has 26–39 containers, 67–112 images and
+76–114 text elements.
 
 Splitting each page's error by region shows where the rest of the MAE is.
 This was measured on d731d7e, before photos grew under cards, which removed
@@ -358,11 +357,15 @@ not read, or were read and then dropped.
 | Rebuilt lettering | 4.110 / 89.3% | 5.233 / 91.1% | 3.645 / 96.5% | 4.965 / 89.5% |
 | Broken rebuilt glyphs rejected (d731d7e) | 4.193 / 88.8% | 5.320 / 96.3% | 3.693 / 96.5% | 5.078 / 92.4% |
 | Colour split seeded the same for every call | 4.328 / 91.8% | 5.341 / 96.3% | 3.687 / 96.5% | 5.109 / 91.4% |
-| Photos grow under the cards on them (c36c56a) | **4.313** / 91.8% | **4.884** / 96.3% | **3.646** / 96.5% | **5.097** / 91.4% |
+| Photos grow under the cards on them (c36c56a) | 4.313 / 91.8% | 4.884 / 96.3% | 3.646 / 96.5% | 5.097 / 91.4% |
+| text-reader instead of Tesseract | 4.199 | 4.809 | 3.750 | 4.878 |
+| Learned character widths | 4.069 | 4.649 | 3.620 | 4.858 |
+| Tighter ink boxes over photos, two weights in a line | **4.039** / 92.3% | **4.653** / 95.9% | **3.582** / 96.5% | **4.633** / 91.4% |
 
 Each cell is MAE / text recall. The start row's recall is rescored with the
 in-line "&" counted, which changes it by up to 0.3 points from the table at
-91ed03c. Over the round MAE fell by 1.39–1.87 per page, 22–34%.
+91ed03c. Up to c36c56a MAE fell by 1.39–1.87 per page, 22–34%.
+Text recall was not measured for every step.
 
 Taken apart, the per-word moves did nearly all of the second row's gain.
 The moves alone, with the old masks, gave 5.067, 6.180, 5.052 and 5.850. The
@@ -461,6 +464,9 @@ along their lines and raised MAE above the line fit's on three pages.
 
 Tried and removed:
 
+- **Rows of a list sharing their evidence for a weight.** Rabbi went from
+  3.582 to 3.676 and Staff from 4.722 to 4.823, and Staff's "Draft" came out
+  bold.
 - **Photo-block detection** before the residual. It either swallowed cards
   (80% raster) or missed photo edges (MAE 14).
 - **Owner rules on page-level fragments.** They broke the hero into
@@ -540,6 +546,31 @@ text, which came from Tesseract, so they favour it. On the two hand-made
 prototypes alone, PP-OCRv6 read 96.9% and 97.5% of the words and `tess4`
 92.8% of each.
 
+### text-reader against the other two
+
+Measured 2026-12-29 with text-reader at 81056243 (v0.3.0). On 12 new
+synthetic pages (seeds 100–111, 1,840 words, not looked at before):
+
+| Reader | Words read | Precision | Line CER |
+|---|---|---|---|
+| Tesseract, as the build reads | 87.88% | 99.39% | 11.04% |
+| PP-OCRv6, as the build reads | 99.73% | 99.84% | 0.13% |
+| text-reader, as the build reads | **99.95%** | **100%** | **0.01%** |
+
+Reading is only half of it, so six of these pages (seeds 100–105, 951 words)
+were also built with each reader, and the words of the built page's DOM
+compared with the design's: 829 were right with Tesseract, 947 with PP-OCRv6
+and all 951 with text-reader. `evaluate.py`'s MAE hardly shows this (mean
+1.03, 0.96 and 0.95).
+
+On the four DorShav pages PP-OCRv6 has the lower MAE with the present code:
+3.994, 4.530, 3.562 and 4.615, against 4.039, 4.653, 3.582 and 4.633. text-reader
+is still the default, because it gets the words right: PP-OCRv6's pages
+say "(ε)" for "(3)" and "StudentsModule", and leave "⌘K", "AM" and "+9%" in the
+picture. That costs little MAE and changes what the page says.
+text-reader is also slower: 22–36 s a page on two threads, against
+0.5–2.5 s for the other two.
+
 ### PP-OCRv6 as the build's reader
 
 `--reader ppocr` builds from PP-OCRv6's reading. The first attempt, using
@@ -604,8 +635,8 @@ Faults that change what the page says:
 - None known with the default reader. The reading was checked by eye on all
   four pages: every word is read correctly and no icon is read as text.
   `--reader tesseract` still reads icons as words ("all" from Staff's bar
-  chart, "38K" for "⌘K") and `--reader ppocr` still reads "⌘K" as "HK" and
-  joins "StudentsModule".
+  chart, "38K" for "⌘K") and `--reader ppocr` still reads "(3)" as
+  "(ε)" and joins "StudentsModule".
 - **One number is not live text.** Staff's large "+12%" stays in the
   picture. Its "+" is far smaller than IESans's, and as live text its digits
   ran into each other.
