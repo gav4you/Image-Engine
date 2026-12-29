@@ -35,6 +35,7 @@ reads with Tesseract, whichever reader built the page. `--stock-fonts`
 keeps IESans as it is instead of rebuilding the design's lettering (step 7
 below).
 
+Generated pages go to `visual-results/generator/` and are not committed.
 Run at most two builds at a time: four browser builds plus Tesseract at
 once ran a 2026-12-21 container out of memory.
 
@@ -155,8 +156,8 @@ drawing it in the same headless Chrome that scores the page.
    Each sample is first registered to the running average (1/8px steps
    across, 1/4px down), and samples that still disagree by 2.5 times the
    median are dropped. Each average is traced at half coverage. The IESans
-   glyph is first laid on the average where it overlaps best, up to about
-   2px away: a letter drawn once keeps the picture's offset from the page's
+   glyph is first laid on the average where it overlaps best, up to 0.14em
+   away: a letter drawn once keeps the picture's offset from the page's
    pen. Only parts lying at least a quarter on that glyph are kept, because
    ink beside it belongs to a neighbour, and specks under 5% of the largest
    part go too. The traced outline replaces the IESans one. The learned advance
@@ -167,13 +168,17 @@ drawing it in the same headless Chrome that scores the page.
    A rebuilt glyph must still be its character. It is rejected, and the
    character keeps IESans, when it overlaps the IESans glyph by less than
    0.4 (intersection over union), has a different number of parts, has
-   less than half or more than twice its area, or comes from two or three
-   samples that disagree (median registered error above 0.02). The checks
+   less than half or more than twice its area, fits best more than 1.5px
+   above or below its baseline, or comes from two or three samples that
+   disagree (median registered error above 0.02). The checks
    turn down 4–8% of the characters on a page. Without them, in Teacher's
    "24" the picture's letters sit closer together than the page's, so the
    "2" was averaged from the picture's "4" and the "4" from the chevron
    beside it, and "Grading" read "Cırading" because the "G" took in the
    next letter's stem. Text recall on Teacher fell from 93.9% to 91.1%.
+   Without the baseline check, Student's "Thu, Jan 9" lost its comma, which
+   was traced from the foot of the "u" and drawn against it. Every other
+   accepted character lies within 1.46px of its baseline.
 8. **Write the page** (`emit.py`). Every element is absolutely positioned
    inside its innermost container, so the DOM nests like the design. Text
    paints above images and boxes. Each word is a span at its own offset;
@@ -358,6 +363,7 @@ not read, or were read and then dropped.
 | Broken rebuilt glyphs rejected (d731d7e) | 4.193 / 88.8% | 5.320 / 96.3% | 3.693 / 96.5% | 5.078 / 92.4% |
 | Colour split seeded the same for every call | 4.328 / 91.8% | 5.341 / 96.3% | 3.687 / 96.5% | 5.109 / 91.4% |
 | Photos grow under the cards on them (c36c56a) | 4.313 / 91.8% | 4.884 / 96.3% | 3.646 / 96.5% | 5.097 / 91.4% |
+| Rebuilt glyphs off their baseline rejected | **4.314** / 92.3% | **4.884** / 96.3% | **3.646** / 96.5% | **5.097** / 91.4% |
 | text-reader instead of Tesseract | 4.199 | 4.809 | 3.750 | 4.878 |
 | Learned character widths | 4.069 | 4.649 | 3.620 | 4.858 |
 | Tighter ink boxes over photos, two weights in a line | **4.039** / 92.3% | **4.653** / 95.9% | **3.582** / 96.5% | **4.633** / 91.4% |
@@ -383,7 +389,7 @@ The rebuilt lettering lowered MAE by 0.77–0.91 on every page, but text
 recall fell by 3.0 and 2.8 points on Student and Teacher. Looking at the
 lost words showed broken glyphs (see step 7 under *How it works*): Teacher's
 "24", "2" and "Grading" no longer read. The checks that reject such glyphs
-turn down 16, 21, 7 and 17 of the 197–253 characters on Student, Teacher,
+turned down 16, 21, 7 and 17 of the 197–253 characters on Student, Teacher,
 Rabbi and Staff. They cost 0.05–0.11 MAE and raised recall by 5.2 points on
 Teacher and 2.9 on Staff; Student's moved by −0.5 and Rabbi's held. A glyph that draws a "4" for the
 text "2" is wrong whatever it does to MAE. Some rejected glyphs are sound:
@@ -402,7 +408,7 @@ Teacher's hero photo stopped at y=306, but its soft lower edge runs under
 the row of tiles to y≈363, and the page colour showed there as a white band.
 Growing the photo lowered Teacher's MAE by 0.457 and the other pages' by
 0.012–0.041, left text recall as it was, and cost raster coverage: Teacher
-went from 28.7% to 31.3% over the last two steps.
+went from 28.6% to 31.3% and Student from 30.7% to 30.9%.
 
 None of these steps is a clean holdout result. The gap between Rabbi's
 photo and its cards was found on Rabbi, which is how the third row's rule
@@ -500,7 +506,8 @@ Tried and removed:
   5.829, against 4.193 and 5.320 at half coverage.
 - **Starting the colour split from the main colour axis** instead of
   k-means++. Without photo growth, Student got worse (4.971) and Staff
-  better (4.954).
+  better (4.954). With k-means++, 3 attempts instead of 10 gave 4.332,
+  5.329, 3.704 and 5.109, also without photo growth.
 
 Measured, not built: kerning learned from the picture. The mean offset of
 each letter pair explains only 9–17% of the variance in neighbouring
@@ -627,7 +634,7 @@ PP-OCRv6 reads Latin-script languages, Chinese and Japanese, but not Hebrew.
 
 ## Known failures
 
-Seen in the pages of c36c56a, next to the designs. The regression limits
+Seen in the pages described under *Results*, next to the designs. The regression limits
 (MAE 10, text recall 75%, raster coverage 40%) catch none of them.
 
 Faults that change what the page says:
@@ -662,6 +669,8 @@ Faults of shape:
 - **Boxes and outlines are lost.** Staff's green "Sent" badge has no
   background, Teacher's round initials badges are clipped, and the lower
   cards on Student and Teacher lose most of their outline.
+- **A flat box lies on Staff's photo**, dark blue, behind "Good Morning,
+  Sarah" and the line below it.
 
 Causes and limits:
 
@@ -703,7 +712,9 @@ Causes and limits:
 - **The box finder is sensitive to the plate and to the colour split's
   seed.** A few changed words can merge or split containers. With the
   PP-OCRv6 reader, Student has 39 containers instead of 34. Seed 7 instead
-  of 0 gives Student 38 containers and MAE 4.095. The seed is fixed, so
+  of 0 gives Student 38 containers and MAE 4.095 (at c36c56a). Between seeds
+  and ways of starting, Student and Staff move by up to 0.6 MAE, and even 30
+  attempts can end on different cuts. The seed is fixed, so
   pages repeat, but which of two near-equal cuts wins is arbitrary.
 - **Soft shadows are rarely fitted.** Most cards get none, and the halo is
   left as page colour or picked up by a nearby image.
