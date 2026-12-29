@@ -43,17 +43,17 @@ def shape(m):
     return cv2.GaussianBlur(out, (0, 0), 1.0)
 
 
-def cut(frame, word):
-    """{position: (digit, shape)} for a word whose letters stand apart, else {}."""
+def runs(frame, word):
+    """The word's ink and where each of its letters starts and ends, as shares of its width."""
     if not any(c in "0123456789" for c in word["text"]):
-        return {}
+        return None, []
     m = ink(frame, word["box"])
     if m is None:
-        return {}
+        return None, []
     for level in (0.15, 0.3, 0.45):
         on = np.concatenate([[False], (m > level).any(axis=0), [False]]).astype(int)
-        runs = list(zip(np.nonzero(np.diff(on) == 1)[0], np.nonzero(np.diff(on) == -1)[0]))
-        if len(runs) == len(word["text"]):
+        parts = list(zip(np.nonzero(np.diff(on) == 1)[0], np.nonzero(np.diff(on) == -1)[0]))
+        if len(parts) == len(word["text"]):
             break
     else:                                      # small letters touch: cut near where a plain font ends each one
         ends = np.cumsum([advance(c) for c in word["text"]])
@@ -62,17 +62,30 @@ def cut(frame, word):
         for e in ends[:-1]:
             near = [x for x in range(int(e) - 1, int(e) + 3) if at[-1] + 2 <= x < m.shape[1] - 1]
             if not near:
-                return {}
+                return None, []
             at.append(min(near, key=lambda x: (rows[x], abs(x - e))))
-        runs = list(zip(at, at[1:] + [m.shape[1]]))
-    found = {i: (c, shape(m[:, a:b])) for i, (c, (a, b)) in enumerate(zip(word["text"], runs)) if c in "0123456789"}
+        parts = list(zip(at, at[1:] + [m.shape[1]]))
+    return m, [(a / m.shape[1], b / m.shape[1]) for a, b in parts]
+
+
+def cut(frame, word):
+    """{position: (digit, shape)} for the digits of a word."""
+    m, parts = runs(frame, word)
+    found = {i: (c, shape(m[:, round(a * m.shape[1]):round(b * m.shape[1])]))
+             for i, (c, (a, b)) in enumerate(zip(word["text"], parts)) if c in "0123456789"}
     return {i: v for i, v in found.items() if v[1] is not None}
 
 
-def apart(a, b):
-    """How different two shapes are, whatever their weight and a pixel of place."""
-    b = b ** min(np.linspace(0.6, 1.6, 9), key=lambda g: abs((b ** g).sum() - a.sum()))
-    return min(float(np.abs(a - np.roll(b, (dy, dx), (0, 1))).mean()) for dy in (-1, 0, 1) for dx in (-1, 0, 1))
+GAMMA = np.linspace(0.6, 1.6, 9, dtype=np.float32)
+
+
+def apart(shapes, b):
+    """How different each shape is from b, whatever its weight and a pixel of place."""
+    a = np.stack(shapes)
+    bs = b[None] ** GAMMA[:, None, None]
+    pick = np.abs(bs.sum((1, 2))[None] - a.sum((1, 2))[:, None]).argmin(axis=1)
+    b = bs[pick]
+    return np.min([np.abs(a - np.roll(b, (dy, dx), (1, 2))).mean((1, 2)) for dy in (-1, 0, 1) for dx in (-1, 0, 1)], axis=0)
 
 
 @lru_cache
@@ -109,16 +122,35 @@ def known(truth):
     return plain_digits() + [v for w in truth["words"] for v in cut(truth["frame"], w).values()]
 
 
+def places(m, a, b):
+    """The letter of the page that should stand between a and b, cut in a few places nearby."""
+    w = m.shape[1]
+    for left in range(-2, 4):
+        for right in range(-3, 3):
+            x0, x1 = max(0, round(a * w) + left), min(w, round(b * w) + right)
+            if x1 - x0 >= max(2, 0.8 * (b - a) * w):      # half a digit looks like a 1
+                s = shape(m[:, x0:x1])
+                if s is not None:
+                    yield s
+
+
 def wrong(truth, page, t, p, examples):
     """The first digit of the page's word p that looks like another one, as '6 like 5', or ''."""
-    was, now = cut(truth["frame"], t), cut(page["frame"], p)
-    for i in sorted(set(was) & set(now)):
-        d, original = was[i]
-        s = now[i][1]
-        own = apart(s, original)
+    was = cut(truth["frame"], t)
+    if not was:
+        return ""
+    _, parts = runs(truth["frame"], t)
+    m = ink(page["frame"], p["box"])
+    if m is None:
+        return ""
+    for i, (d, original) in sorted(was.items()):
+        shapes = list(places(m, *parts[i]))
+        if not shapes:
+            continue
+        own = apart(shapes, original).min()
         if own < 0.02:
             continue
-        other = min(((apart(s, e), k) for k, e in examples if k != d), default=(9, ""))
+        other = min((apart(shapes, e).min(), k) for k, e in examples if k != d)
         if other[0] < CLEARLY * own:
             return f"{d} like {other[1]}"
     return ""
