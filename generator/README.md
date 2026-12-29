@@ -7,6 +7,9 @@ in embedded fonts and surfaces are CSS boxes. Only pictorial regions, such as
 photos, avatars and icons, are cropped from the picture as images. The
 reference images are only read.
 
+[`proof/`](../proof/README.md) counts the faults that a person sees in its pages, on designs
+it wasn't made for. The pixel error below doesn't show those.
+
 Status: **built, static-validated (unit tests) and browser-rendered.** Not
 owner-reviewed, owner-approved or production-authorized. The output is a
 pixel-faithful static page as large as the picture (1536×864 for the DorShav
