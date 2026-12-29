@@ -9,7 +9,8 @@ reference images are only read.
 
 Status: **built, static-validated (unit tests) and browser-rendered.** Not
 owner-reviewed, owner-approved or production-authorized. The output is a
-pixel-faithful static page at 1536×864, not a responsive layout.
+pixel-faithful static page as large as the picture (1536×864 for the DorShav
+designs), not a responsive layout.
 
 ## Run it
 
@@ -160,7 +161,8 @@ CSS still calls them IESans, and a CSS comment marks each rebuilt face.
 Scores use the capture contract of `visual/run.py`, with text rendering
 pinned:
 
-- headless Chrome at a 1536×864 viewport, device scale factor 1, en-US, UTC
+- headless Chrome at a viewport of the picture's own size (1536×864 for the
+  DorShav designs), device scale factor 1, en-US, UTC
 - reduced motion, service workers blocked, every network request aborted
 - `--disable-gpu --force-color-profile=srgb`, plus `--disable-lcd-text` and
   a fontconfig file that draws text unhinted and in greyscale
@@ -563,7 +565,7 @@ PP-OCRv6 reads Latin-script languages, Chinese and Japanese, but not Hebrew.
   0.3px (see the scoring contract).
 - **Icons are images**, not SVG or an icon font, and photos are lossless
   crops, so pages are large (~0.9 MB).
-- **The layout is fixed.** Absolute positions at 1536×864 reproduce the
+- **The layout is fixed.** Absolute positions at the picture's size reproduce the
   picture, not a responsive site. Each word is placed on its own, so
   editing one word does not move the rest of its line. Turning the container tree into flex/grid
   layout is the next step.

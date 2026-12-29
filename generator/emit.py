@@ -229,12 +229,14 @@ def children_html(rasters, containers, texts, depth):
     return "".join(out)
 
 
-def document(background, roots, rasters, texts, title="Generated page", weights=None, fonts=None):
+def document(background, roots, rasters, texts, title="Generated page", weights=None, fonts=None,
+             size=(1536, 864)):
+    """The whole page; `size` is the design's (width, height) in pixels."""
     top_rasters, top_texts = attach(roots, rasters, texts)
     weights = weights or sorted({t.weight for t in texts}) or [400]
     css = f"""{font_faces(weights, fonts)}
 html,body{{margin:0;padding:0}}
-body{{position:relative;width:1536px;height:864px;overflow:hidden;background:{background};
+body{{position:relative;width:{size[0]}px;height:{size[1]}px;overflow:hidden;background:{background};
 font-family:IESans,sans-serif}}
 .c{{position:absolute;box-sizing:border-box}}
 .r{{position:absolute;display:block}}
@@ -245,7 +247,7 @@ font-family:IESans,sans-serif}}
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=1536">
+<meta name="viewport" content="width={size[0]}">
 <meta name="generator" content="Image-Engine generator">
 <title>{escape(title)}</title>
 <style>

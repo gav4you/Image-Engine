@@ -361,7 +361,7 @@ def refine(browser, make_html, source, texts, metrics):
         [(0, 0, s, 0) for s in (0.96, 0.98, 1.02, 1.04)] + [(0, 0, 1, d) for d in (-0.3, 0.3)],
         [(dx, 0, 1, 0) for dx in (-0.5, 0.5)],
     ]
-    history = [float(base.mean())]
+    history = [float(base.mean()) if len(base) else 0.0]
     for variants in rounds:
         best = base.copy()
         choice = [None] * len(texts)
@@ -379,7 +379,7 @@ def refine(browser, make_html, source, texts, metrics):
             if v is not None:
                 apply(t, v)
         base = local_errors(browser.render(make_html(texts)), source, texts)
-        history.append(float(base.mean()))
+        history.append(float(base.mean()) if len(base) else 0.0)
     return texts, history
 
 

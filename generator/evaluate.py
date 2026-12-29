@@ -3,7 +3,7 @@
     python generator/evaluate.py PAGE.html REFERENCE.webp [--ocr]
 
 Metrics, all measured in the capture contract of render.py:
-- mae: mean absolute RGB error, 0-255, over the 1536x864 frame (the same
+- mae: mean absolute RGB error, 0-255, over the design's frame (the same
   number visual/run.py reports);
 - raster_coverage: share of the frame whose topmost painted layer is an image
   (<img>, <canvas>, <video> or a url() background), sampled every 4px. A page
@@ -35,7 +35,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from render import Browser, SIZE  # noqa: E402
+from render import Browser  # noqa: E402
 
 COVERAGE_JS = """(step) => {
     const style = document.createElement('style');
@@ -155,11 +155,11 @@ UNPAIRED = 0.75   # assignment cost of leaving a word unpaired; any allowed pair
 FORBIDDEN = 1e6
 
 
-def text_match(reference_words, found, reach=0.1, least=0.5):
+def text_match(reference_words, found, width=1536, reach=0.1, least=0.5):
     """Design2Code-style scores over OCR words paired one-to-one.
 
     Words pair when their texts are at least `least` alike and their
-    centres lie within `reach` of the page width; the pairing maximises text
+    centres lie within `reach` of the page's `width`; the pairing maximises text
     similarity, with distance breaking ties among repeated words. Every word
     may also stay unpaired at cost UNPAIRED. Without that option the
     assignment must give every word a partner, and one word with no good
@@ -171,7 +171,7 @@ def text_match(reference_words, found, reach=0.1, least=0.5):
                text_similarity=None, text_pairs=0)
     if not reference_words or not found:
         return out
-    limit = reach * SIZE[0]
+    limit = reach * width
     rc = np.array([((w.ink[0] + w.ink[2]) / 2, (w.ink[1] + w.ink[3]) / 2) for w in reference_words])
     fc = np.array([((w.ink[0] + w.ink[2]) / 2, (w.ink[1] + w.ink[3]) / 2) for w in found])
     dist = np.abs(rc[:, None, :] - fc[None, :, :]).max(axis=2)
@@ -209,6 +209,7 @@ def evaluate(html, reference, ocr=False, browser=None):
     own = browser is None
     browser = browser or Browser()
     try:
+        browser.resize((reference.shape[1], reference.shape[0]))
         if not own:
             browser.fresh()
         audit = browser.load(html)
@@ -216,7 +217,7 @@ def evaluate(html, reference, ocr=False, browser=None):
         stats = page_stats(browser)
         out = dict(mae=round(mae(frame, reference), 3), **stats,
                    bad_images=len(audit["bad_images"]), browser=browser.version,
-                   viewport=f"{SIZE[0]}x{SIZE[1]}@1x")
+                   viewport=f"{browser.size[0]}x{browser.size[1]}@1x")
         out["raster_coverage"] = round(out["raster_coverage"], 4)
         if ocr:
             from ocr import measured_words
@@ -226,7 +227,7 @@ def evaluate(html, reference, ocr=False, browser=None):
             found = measured_words(Image.fromarray(frame), adaptive=False)
             out.update(text_recall=round(text_recall(ref_words, found), 4),
                        reference_words=len(ref_words), render_words=len(found),
-                       **text_match(ref_words, found))
+                       **text_match(ref_words, found, browser.size[0]))
         return out, frame
     finally:
         if own:

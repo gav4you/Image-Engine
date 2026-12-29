@@ -3,6 +3,8 @@
     python generator/build.py DESIGN.webp --out DIR [--title TEXT] [--holdout]
                               [--reader tesseract|ppocr] [--stock-fonts]
 
+The page is as large as the picture, whatever its size.
+
 Stages (see generator/README.md):
 1. Read the text (multi-pass Tesseract or PP-OCRv6; ocr.py) and measure
    every word's glyphs from pixels.
@@ -60,8 +62,10 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
     timings = {}
     image = Image.open(path).convert("RGB")
     source = np.asarray(image)
+    size = image.size
     own = browser is None
-    browser = browser or Browser()
+    browser = browser or Browser(size)
+    browser.resize(size)
     try:
         words = ocr.measured_words(image, reader=reader)
         timings["ocr"] = time.time() - t0
@@ -77,7 +81,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         bg_css = background.css() if background else "#ffffff"
         timings["segment"] = time.time() - t0 - sum(timings.values())
 
-        boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400]))
+        boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400], size=size))
         busy = segment.texture(plate)
         band = segment.edge_band(list(emit.walk(roots)), plate.shape)
         def owner(box):
@@ -103,7 +107,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             # A patch can start a few pixels short of a picture (the edge band
             # it skips); without this the page colour shows through the gap.
             raster_boxes = segment.reach_edges(raster_boxes, list(emit.walk(roots)), plate.shape)
-            boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400]))
+            boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400], size=size))
         grown = segment.grow_rasters(raster_boxes, list(emit.walk(roots)), plate, boxes_only, glyphs)
         if grown != list(raster_boxes):
             raster_boxes = segment.merge_boxes(grown, gap=0, owner=owner)
@@ -119,7 +123,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
 
         def make(ts):
             return emit.document(bg_css, roots, rasters, ts, title=page_title,
-                                 weights=textfit.WEIGHTS)
+                                 weights=textfit.WEIGHTS, size=size)
 
         texts, history = textfit.refine(browser, make, source, texts, metrics)
         timings["text"] = time.time() - t0 - sum(timings.values())
@@ -132,7 +136,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             fonts, lettering = typeface.rebuild(browser, make(texts), source, plate)
         timings["typeface"] = time.time() - t0 - sum(timings.values())
         html = emit.document(bg_css, roots, rasters, texts, title=page_title, weights=weights,
-                             fonts=fonts)
+                             fonts=fonts, size=size)
         if holdout:
             html = html.replace('<meta name="generator"',
                                 f'<meta name="description" content="{HOLDOUT}">\n'

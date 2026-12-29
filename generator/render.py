@@ -1,7 +1,8 @@
 """Headless Chrome under the repository's capture contract.
 
 The settings mirror visual/run.py so generated pages and the hand-made
-prototypes are scored the same way: 1536x864 viewport, device scale factor 1,
+prototypes are scored the same way: 1536x864 viewport unless the design has
+another size (`Browser.resize`), device scale factor 1,
 en-US, UTC, reduced motion, service workers blocked, every network request
 aborted, sRGB colour profile, GPU off. A capture waits for fonts, decoded
 images and two animation frames.
@@ -27,7 +28,7 @@ import numpy as np
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
-SIZE = (1536, 864)
+SIZE = (1536, 864)   # width, height of the DorShav designs; the default viewport
 ARGS = ["--disable-gpu", "--force-color-profile=srgb", "--disable-lcd-text"]
 # Fonts from the system's configuration; rendering assigned after it.
 FONT_CONFIG = """<?xml version="1.0"?>
@@ -79,7 +80,8 @@ READY = """async () => {
 
 
 class Browser:
-    def __init__(self):
+    def __init__(self, size=SIZE):
+        self.size = tuple(size)
         self._fonts = tempfile.TemporaryDirectory(prefix="generator-fonts-")
         self._playwright = sync_playwright().start()
         self.browser = self._playwright.chromium.launch(
@@ -99,19 +101,26 @@ class Browser:
         if self.page is not None:
             self.page.context.close()
         self.page = self.browser.new_page(
-            viewport=dict(width=SIZE[0], height=SIZE[1]), device_scale_factor=1,
+            viewport=dict(width=self.size[0], height=self.size[1]), device_scale_factor=1,
             reduced_motion="reduce", locale="en-US", timezone_id="UTC",
             service_workers="block")
         self.page.set_default_timeout(60000)
         self.page.route("**/*", lambda route: route.abort())
         self.page.on("pageerror", lambda exc: self.errors.append(str(exc)[:180]))
 
+    def resize(self, size):
+        """Render and capture at `size` (width, height) from now on."""
+        size = (int(size[0]), int(size[1]))
+        if size != self.size:
+            self.size = size
+            self.page.set_viewport_size(dict(width=size[0], height=size[1]))
+
     def load(self, html):
         self.page.set_content(html, wait_until="load")
         return self.page.evaluate(READY)
 
     def capture(self):
-        png = self.page.screenshot(clip=dict(x=0, y=0, width=SIZE[0], height=SIZE[1]))
+        png = self.page.screenshot(clip=dict(x=0, y=0, width=self.size[0], height=self.size[1]))
         return np.asarray(Image.open(BytesIO(png)).convert("RGB"))
 
     def render(self, html):
