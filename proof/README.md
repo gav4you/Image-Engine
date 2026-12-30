@@ -36,6 +36,10 @@ with every edge within 2 pixels (or 90% overlap); a picture has to look the same
 other patch of the page may look different. Each fault says whether it can be **seen**.
 The rest look right but are built wrong, such as a word that is only part of an image.
 
+Faults don't hide each other: where a box is lost, a blemish inside it still counts, and so
+does a second damaged place in a photo. A page whose build crashed counts as all wrong, and a
+summary says which pages are missing.
+
 ## Practice pages and final pages
 
 - **Practice pages (29)** are for finding and fixing faults. Look at them all you like.
@@ -46,6 +50,15 @@ The rest look right but are built wrong, such as a word that is only part of an 
 Templates were dealt out by the checksum of their name, not by how they look. The final
 pages were opened once by a script that printed only how many words, boxes and pictures
 each has, to be sure that they load.
+
+A final run needs committed code, and every part of it is noted, also when it is split.
+
+`designs.json` holds a coarse outline of each practice design that the published scores were
+made with. Clocks stand still, chance always falls the same way and charts are drawn again
+when their font is there, so the same page gives the same design; if it doesn't, `run.py`
+warns that scores can't be compared. Fonts and pictures that a template takes from another
+website are not at a fixed version, so that can happen. After a wanted change:
+`python proof/pages.py --write-designs`.
 
 ## Where it stands (1893a4e, 29 December 2026)
 
@@ -71,11 +84,14 @@ inside charts and hints that the design hides were counted as faults of the page
 
 - Templates are cleaner than pictures made by an image generator: sharp letters, exact
   colours. The DorShav designs cover some of that, with only four pages.
-- The limits for "looks different" were set by eye by one judge, on practice pages. Near
-  the limit some marked words are only a little uneven.
-- A digit drawn like another one is looked for by its shape (`digits.py`). Of all single
-  swaps in three typefaces it finds about nine in ten; a 6 or 9 that looks like an 8, or a 5
-  like a 9, can slip through. On the pages above it marked a few numbers that are fine.
+- The limits for "looks different" were set by eye by one judge, on practice pages. Of the
+  words marked "drawn", about half look damaged at full size and half only uneven.
+- A letter or digit drawn like another one is looked for by its shape (`letters.py`). In
+  trials with single swaps in three typefaces, 12 to 28 pixels high, it finds nearly all. It
+  doesn't find letters that melt together ("burn" as "bum", "Team" as "Tearn"), O for 0, I
+  for l, or capitals for small letters of the same shape, and it misses more in small text.
+  Where letters are crowded it now and then marks one that is fine.
+- A thin line through a word (2 pixels) is missed; a thicker one is found.
 - A word that is evenly bolder or thinner than in the design is not a fault yet.
 - Only the first screen of each page is used, in six sizes from phone to desktop.
 - Whether buttons work, and how the page behaves at another width, isn't tested.

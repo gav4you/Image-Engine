@@ -8,8 +8,8 @@ fixed version and checked against its hash. Each page is opened in Chrome once.
 Its screenshot is the design, and the page's own code gives the right answers
 (scene.py). The engine sees only the screenshot.
 
-The pages are split by template, so a final page never shares its look with a
-practice page. Nobody looks at a final page, or builds it, before the final test:
+The pages are split by template package, so no final page comes from the package of a
+practice page. Two packages by the same makers can still look alike. Nobody looks at a final page, or builds it, before the final test:
 that needs --final, and every final run is written down in FINAL-RUNS.md.
 """
 import argparse
@@ -24,13 +24,14 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import numpy as np
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "generator")]
 
 import scene  # noqa: E402
-from render import READY, Browser  # noqa: E402
+from render import Browser  # noqa: E402
 
 CACHE = HERE.parent / "visual-results" / "proof"
 # Style sheets, scripts and fonts that the templates load from elsewhere.
@@ -39,8 +40,63 @@ ALLOWED = ("cdn.jsdelivr.net", "cdnjs.cloudflare.com", "fonts.googleapis.com", "
 AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/140 Safari/537.36"
 
 
+# mulberry32, a small random number generator
+CHANCE = """(() => { let a = 1; Math.random = () => { a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; })()"""
+# Fonts and pictures are there, films stand at their start, and broken pictures are gone:
+# they would show Chrome's sign for a broken image.
+STILL = """async () => {
+  const still = document.createElement('style');
+  still.textContent = '*,*::before,*::after{transition:none!important;animation:none!important}';
+  document.head.appendChild(still);
+  await document.fonts.ready;
+  await Promise.all([...document.images].map(i => i.decode().catch(() => {})));
+  for (const i of [...document.images]) if (!i.naturalWidth) i.remove();
+  for (const v of document.querySelectorAll('video')) { v.removeAttribute('autoplay'); v.pause(); v.currentTime = 0; }
+}"""
+
+
+def reader_version():
+    """Changes when the answers could: they are then read again."""
+    return hashlib.sha256((HERE / "scene.py").read_bytes() + (HERE / "pages.py").read_bytes()
+                          + (HERE / "pages.json").read_bytes()).hexdigest()[:12]
+
+
+def outline(frame):
+    """The picture as grey tiles of 32 pixels, small enough to keep in designs.json."""
+    h, w = frame.shape[:2]
+    grey = np.pad(frame.mean(axis=2), ((0, -h % 32), (0, -w % 32)), mode="edge")
+    tiles = grey.reshape(grey.shape[0] // 32, 32, grey.shape[1] // 32, 32).mean(axis=(1, 3))
+    return dict(size=[w, h], tiles=base64.b64encode(np.round(tiles).astype(np.uint8).tobytes()).decode())
+
+
+def same_design(a, b):
+    """Chrome draws a few pixels a shade differently now and then; one other digit is too much."""
+    if a["size"] != b["size"]:
+        return False
+    x, y = (np.frombuffer(base64.b64decode(q["tiles"]), np.uint8).astype(int) for q in (a, b))
+    return bool(np.abs(x - y).max() <= 1)
+
+
 def manifest():
     return json.loads((HERE / "pages.json").read_text(encoding="utf-8"))
+
+
+# Chart.js keeps the widths of labels that it measured before their font had arrived.
+REDRAW = """() => {
+  for (const chart of Object.values(window.Chart?.instances || {})) {
+    for (const scale of Object.values(chart.scales || {})) {
+      if (scale._longestTextCache) scale._longestTextCache = {};
+    }
+    chart.update('none');
+  }
+}"""
+
+
+def known_designs():
+    """{name: outline} of the practice designs that the published scores were made with."""
+    file = HERE / "designs.json"
+    return json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
 
 
 def listed(final=False):
@@ -117,23 +173,46 @@ def capture(browser, package, path, size):
     browser.fresh()
     browser.page.unroute("**/*")
     browser.page.route("**/*", serve)
-    browser.page.clock.install(time="2026-01-15T10:00:00Z")
+    # Time stands still but for run_for, and chance always falls the same way.
+    browser.page.clock.install(time="2026-01-15T09:59:59Z")
+    browser.page.clock.pause_at("2026-01-15T10:00:00Z")
+    browser.page.add_init_script(CHANCE)
     browser.page.goto(f"https://template.test/{path}", wait_until="load")
     browser.page.clock.run_for(3000)                         # charts and menus settle
     browser.page.evaluate("scrollTo(0, 0)")
-    browser.page.wait_for_timeout(300)
-    browser.evaluate(READY)
-    # A picture that no longer exists would show Chrome's sign for a broken image.
-    browser.page.evaluate("for (const i of document.images) if (!i.naturalWidth) i.remove()")
+    browser.evaluate(STILL)
+    browser.evaluate(REDRAW)
+    browser.page.clock.run_for(2000)
+    before = None
+    for _ in range(20):                                      # until two looks in a row are the same
+        browser.page.wait_for_timeout(300)
+        frame = browser.capture()
+        if before is not None and (frame == before).all():
+            break
+        before = frame
+    else:
+        missing.append("the page never stands still")
     out = scene.read(browser)
     browser.fresh()
     return out, missing
 
 
+def design(browser, name, *where, final=False):
+    """capture(), again when it isn't the design that the published scores were made with."""
+    want = None if final else known_designs().get(name)
+    for _ in range(3):
+        found, missing = capture(browser, *where)
+        if want is None or same_design(want, outline(found["frame"])):
+            break
+    else:
+        missing = missing + ["this design is not the one in designs.json: scores can't be compared"]
+    return found, missing
+
+
 def save(found, folder):
     folder.mkdir(parents=True, exist_ok=True)
     Image.fromarray(found["frame"]).save(folder / "design.png")
-    truth = {k: v for k, v in found.items() if k != "frame"}
+    truth = {k: v for k, v in found.items() if k != "frame"} | dict(made_by=reader_version())
     (folder / "truth.json").write_text(json.dumps(truth, ensure_ascii=False), encoding="utf-8")
 
 
@@ -142,20 +221,27 @@ def main():
     ap.add_argument("only", nargs="*", help="page names; all practice pages when left out")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--out", default=str(CACHE / "practice"))
+    ap.add_argument("--write-designs", action="store_true", help="note these designs in designs.json as the right ones")
     args = ap.parse_args()
     if args.list:
         for final in (False, True):
             for name, *_, size in listed(final):
                 print(f"{'final' if final else 'practice':9} {name}  {size[0]}x{size[1]}")
         return
+    kept_designs = known_designs()
     with Browser() as browser:
         for name, package, path, size in listed():
             if args.only and name not in args.only:
                 continue
-            found, missing = capture(browser, package, path, size)
+            found, missing = (capture(browser, package, path, size) if args.write_designs
+                              else design(browser, name, package, path, size))
             save(found, Path(args.out) / name)
+            if args.write_designs:
+                kept_designs[name] = outline(found["frame"])
+                (HERE / "designs.json").write_text("{\n" + ",\n".join(
+                    f" {json.dumps(k)}: {json.dumps(v)}" for k, v in sorted(kept_designs.items())) + "\n}\n", encoding="utf-8")
             print(f"{name}: {len(found['words'])} words, {len(found['boxes'])} boxes, "
-                  f"{len(found['pictures'])} pictures" + "".join(f"\n  missing {m}" for m in missing), flush=True)
+                  f"{len(found['pictures'])} pictures" + "".join(f"\n  WARNING {m}" for m in missing), flush=True)
 
 
 if __name__ == "__main__":

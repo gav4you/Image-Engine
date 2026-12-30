@@ -83,6 +83,19 @@ def judge(browser, html, truth):
 def one(browser, name, truth, out, reader, again=False):
     out.mkdir(parents=True, exist_ok=True)
     design = out / "design.png"
+    if again and not (out / "report.json").exists():
+        print(f"{name}: not built yet, nothing to judge again", flush=True)
+        return None
+    if again:
+        old = np.asarray(Image.open(design).convert("RGB"))
+        if not pages.same_design(pages.outline(old), pages.outline(truth["frame"])):
+            print(f"{name}: the design is another one now, build it again", flush=True)
+            for f in ("faults.json", "faults.png"):
+                (out / f).unlink(missing_ok=True)
+            return None
+    else:                                  # nothing of an older build may pass for this one's
+        for f in ("faults.json", "faults.png", "crash.txt", "report.json", "index.html"):
+            (out / f).unlink(missing_ok=True)
     Image.fromarray(truth["frame"]).save(design)
     try:
         if again:
@@ -93,7 +106,10 @@ def one(browser, name, truth, out, reader, again=False):
     except Exception:                                        # noqa: BLE001
         (out / "crash.txt").write_text(traceback.format_exc())
         print(f"{name}: THE BUILD CRASHED, see {out / 'crash.txt'}", flush=True)
-        return dict(name=name, crashed=True)
+        result = dict(name=name, crashed=True, **{k: dict(right=0, all=len(truth[k])) for k in ("words", "boxes", "pictures")
+                                                  if truth.get(k + "_known", True)})
+        (out / "faults.json").write_text(json.dumps(result), encoding="utf-8")
+        return result
     result, page = judge(browser, html, truth)
     drawing(truth, page, result["faults"]).save(out / "faults.png")
     result.update(name=name, mae=report["score"]["mae"])
@@ -111,13 +127,17 @@ def line(r):
             f"blemishes {r['blemishes']}, faults {len(r['faults'])} ({sum(f['seen'] for f in r['faults'])} seen), mae {r['mae']}")
 
 
-def summary(results, title):
-    done = [r for r in results if not r.get("crashed")]
-    t = score.total(done)
+def summary(results, title, wanted):
+    t = score.total(results)
+    crashed = [r["name"] for r in results if r.get("crashed")]
+    lost = [n for n in wanted if n not in {r["name"] for r in results}]
     out = [f"# {title}", "", f"{t['pages']} pages, {t['clean']} without a fault, {t['faults']} faults, "
-           f"{t['seen']} of which can be seen"
-           + (f", **{len(results) - len(done)} crashed**" if len(done) < len(results) else "") + ".", "",
-           "| | Right | Of | Share | Worst page |", "|---|---|---|---|---|"]
+           f"{t['seen']} of which can be seen.", ""]
+    if crashed:
+        out += [f"**{len(crashed)} crashed** and count as all wrong, but add no faults: {', '.join(crashed)}.", ""]
+    if lost:
+        out += [f"**NOT COMPLETE: {len(lost)} of {len(wanted)} pages have no result**: {', '.join(lost)}.", ""]
+    out += ["| | Right | Of | Share | Worst page |", "|---|---|---|---|---|"]
     for g in ("words", "boxes", "pictures"):
         if t[g]["all"]:
             out.append(f"| {g} | {t[g]['right']} | {t[g]['all']} | {t[g]['right'] / t[g]['all']:.1%} | {t[g]['worst']:.1%} |")
@@ -158,16 +178,18 @@ def main():
     if args.only:
         jobs = [j for j in jobs if j[0] in args.only]
     k, n = map(int, args.part.split("/"))
-    if args.final and k == 1 and not args.summary:
-        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=HERE, capture_output=True, text=True).stdout.strip()
+    if args.final and not args.summary:
+        git = lambda *a: subprocess.run(["git", *a], cwd=HERE, capture_output=True, text=True).stdout.strip()  # noqa: E731
+        if [f for f in git("status", "--porcelain").splitlines() if not f.endswith("FINAL-RUNS.md")]:
+            ap.error("commit first: a final run has to say exactly what it tested")
         with (HERE / "FINAL-RUNS.md").open("a", encoding="utf-8") as f:
-            f.write(f"| {datetime.date.today()} | {commit} | {args.reader} | {args.final} |\n")
+            f.write(f"| {datetime.date.today()} | {git('rev-parse', '--short', 'HEAD')} | {args.reader} | {args.final} (part {args.part}) |\n")
     results = []
     if args.summary:
         for name, *_ in jobs:
             f = out / name / "faults.json"
-            if f.exists() or (out / name / "crash.txt").exists():
-                results.append(json.loads(f.read_text(encoding="utf-8")) if f.exists() else dict(name=name, crashed=True))
+            if f.exists():
+                results.append(json.loads(f.read_text(encoding="utf-8")))
     else:
         with Browser() as browser:
             for name, *where in jobs[k - 1::n]:
@@ -177,12 +199,17 @@ def main():
                     truth = labelled(name, args.labels)
                 else:
                     kept = pages.CACHE / group / name
-                    if not (kept / "truth.json").exists():
-                        pages.save(pages.capture(browser, *where)[0], kept)
-                    truth = load(kept)
+                    truth = load(kept) if (kept / "truth.json").exists() else {}
+                    if truth.get("made_by") != pages.reader_version():
+                        found, missing = pages.design(browser, name, *where, final=bool(args.final))
+                        for m in missing:
+                            print(f"{name}: WARNING {m}", flush=True)
+                        pages.save(found, kept)
+                        truth = load(kept)
                 results.append(one(browser, name, truth, out / name, args.reader, args.rescore))
-    text = summary(results, f"{group.capitalize()} pages, read with {args.reader}")
-    if n == 1:
+    results = [r for r in results if r]
+    text = summary(results, f"{group.capitalize()} pages, read with {args.reader}", [j[0] for j in jobs])
+    if (n == 1 or args.summary) and not args.only:
         out.mkdir(parents=True, exist_ok=True)
         (out / "summary.md").write_text(text, encoding="utf-8")
     if args.summary or n == 1:

@@ -5,7 +5,7 @@
     size      (width, height)
     frame     the screenshot
     words     live text, one entry per word as a person sees it: text, box (its
-              ink), colour
+              ink), colour, letters (where each starts and ends)
     boxes     cards, buttons, badges, strips: every element whose own background
               or border draws an edge that can be seen
     pictures  photos, drawings, icons (also those of icon fonts), emojis, controls
@@ -30,6 +30,8 @@ COLLECT = r"""() => {
     'caret-color:transparent!important}' +
     '.pf-paint{background:none!important;border-color:transparent!important;box-shadow:none!important}' +
     '.pf-hide{visibility:hidden!important}' +
+    '::highlight(pf-off){color:transparent!important;-webkit-text-fill-color:transparent!important;' +
+    '-webkit-text-stroke-color:transparent!important;text-shadow:none!important}' +
     '.pf-notext *,.pf-notext *::before,.pf-notext *::after,.pf-notext *::placeholder{' +
     'color:transparent!important;-webkit-text-fill-color:transparent!important;' +
     '-webkit-text-stroke-color:transparent!important;text-shadow:none!important;' +
@@ -65,6 +67,7 @@ COLLECT = r"""() => {
     : s.textTransform === 'lowercase' ? t.toLowerCase()
     : s.textTransform === 'capitalize' ? t.replace(/(^|[\s\-(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()) : t;
   const words = [], pictures = [], boxes = [], glyphs = [], ignore = [];
+  const ranges = window.__pfRanges = [];
   let next = 0;
   const tag = el => { if (!el.dataset.pf) el.dataset.pf = ++next; return el.dataset.pf; };
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -88,7 +91,16 @@ COLLECT = r"""() => {
       if (area(seen) < 0.97 * area(whole) || lines > 1 && whole[3] - whole[1] > 1.8 * (rects[0][3] - rects[0][1])) {
         ignore.push(seen); continue;
       }
-      words.push({text: same ? text.substr(m.index, m[0].length) : styled(m[0], s), box: whole,
+      // Where each letter stands. A letter of two code units (an emoji) spoils the count, then none is kept.
+      const letters = [];
+      for (let i = m.index; same && i < m.index + m[0].length; i++) {
+        const one = document.createRange();
+        one.setStart(node, i); one.setEnd(node, i + 1);
+        const r = one.getBoundingClientRect();
+        letters.push([r.left, r.right]);
+      }
+      ranges.push(range);
+      words.push({letters, ranges: [ranges.length - 1], text: same ? text.substr(m.index, m[0].length) : styled(m[0], s), box: whole,
                   painted: s.webkitBackgroundClip === 'text' ? tag(el) : null, open: m.index === 0, close: m.index + m[0].length === raw.length});
     }
   }
@@ -154,6 +166,8 @@ COLLECT = r"""() => {
 SWITCH = """([ids, name, on]) => { for (const i of ids)
     document.querySelector(`[data-pf="${i}"]`)?.classList.toggle(name, on); }"""
 NO_TEXT = "on => document.documentElement.classList.toggle('pf-notext', on)"
+WORDS_OFF = """ids => ids.length ? CSS.highlights.set('pf-off', new Highlight(...ids.map(i => window.__pfRanges[i])))
+    : CSS.highlights.delete('pf-off')"""
 EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u231A-\u23FF\u2190-\u21FF\u25A0-\u25FF"
                    "\uFE0F\u200D\u20E3\U000E0020-\U000E007F]+")
 QUOTES = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-", "—": "-", "−": "-",
@@ -198,7 +212,8 @@ def join(words):
             level = min(p["box"][3], w["box"][3]) - max(p["box"][1], w["box"][1])
             if p["close"] and w["open"] and level > 0.6 * tall and -1 <= w["box"][0] - p["box"][2] <= 0.5:
                 a, b = p["box"], w["box"]
-                p.update(text=p["text"] + w["text"], close=w["close"],
+                p.update(text=p["text"] + w["text"], close=w["close"], ranges=p.get("ranges", []) + w.get("ranges", []),
+                         letters=p.get("letters", []) + w.get("letters", []),
                          box=[min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])])
                 continue
         out.append(dict(w))
@@ -212,6 +227,32 @@ def ink(mask, box):
     if len(ys) < 4:
         return None
     return (x0 + int(xs.min()), y0 + int(ys.min()), x0 + int(xs.max()) + 1, y0 + int(ys.max()) + 1)
+
+
+def crowded(words, mask, size):
+    """Groups of words whose place in the code doesn't fit their ink, to be looked at apart.
+
+    A heading with tight lines reaches into its neighbours: its place then holds their
+    ink too, or cuts off its own. Words of one group stand on lines that don't touch.
+    """
+    boxes = [whole(w["box"], size) for w in words]
+    groups = []
+    for i, (w, b) in enumerate(zip(words, boxes)):
+        if not w.get("ranges") or w.get("painted"):
+            continue
+        x0, y0, x1, y1 = b
+        spills = any((mask[y, x0:x1] & mask[n, x0:x1]).any() for y, n in ((y0, y0 - 1), (y1 - 1, y1)) if 0 <= n < size[1])
+        if not spills and not any(j != i and overlap(b, o) > 0.1 * area(b) for j, o in enumerate(boxes)):
+            continue
+        h = (y1 - y0) // 2
+        reach = (x0, max(0, y0 - h), x1, min(size[1], y1 + h))
+        for g in groups:
+            if not any(overlap(reach, r) for _, r in g):
+                g.append((i, reach))
+                break
+        else:
+            groups.append([(i, reach)])
+    return groups
 
 
 def edged(frame, changed, box, share=0.6):
@@ -265,9 +306,19 @@ def read(browser):
     scene = dict(size=size, frame=frame, words=[], boxes=[], pictures=[],
                  ignore=[whole(b, size) for b in found["ignore"]])
     left = mask.copy()          # text pixels that no word accounts for
-    for w in join(found["words"]):
+    found_words = join(found["words"])
+    alone = {}
+    for group in crowded(found_words, mask, size):
+        browser.evaluate(WORDS_OFF, [r for i, _ in group for r in found_words[i]["ranges"]])
+        off = change(frame, browser.capture())
+        browser.evaluate(WORDS_OFF, [])
+        for i, reach in group:
+            tight = ink(off >= 16, reach)
+            if tight is not None:
+                alone[i] = tight, off
+    for i, w in enumerate(found_words):
         box = whole(w["box"], size)
-        tight, shape = ink(mask, box), text
+        tight, shape = alone.get(i) or (ink(mask, box), text)
         if tight is None and w.get("painted"):    # letters cut out of a gradient have no colour of their own
             shape = switched([dict(id=w["painted"])], "pf-paint")
             tight = ink(shape >= 16, box)
@@ -285,7 +336,8 @@ def read(browser):
         t = shape[y0:y1, x0:x1]
         core = t >= max(16, np.percentile(t, 90))
         colour = np.median(frame[y0:y1, x0:x1][core], axis=0)
-        scene["words"].append(dict(text=plain(w["text"]), box=tight, colour=[int(v) for v in colour]))
+        scene["words"].append(dict(text=plain(w["text"]), box=tight, colour=[int(v) for v in colour],
+                                   letters=w.get("letters", [])))
     # What is left of the text's pixels are icons of icon fonts and marks such as bullets.
     joined = cv2.dilate(left.astype(np.uint8), np.ones((7, 7), np.uint8))
     count, lab, stats, _ = cv2.connectedComponentsWithStats(joined)

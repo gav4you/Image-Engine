@@ -9,9 +9,10 @@ words     misread     another word stands in its place, or a joined or cut one
           moved       right, but visibly out of place or of another size
           colour      right, but in another colour
           digit       right in the code, but a digit in it is drawn like another one
+          letter      the same for a letter: "Pay" that looks like "Poy"
           drawn       right in the code, but its letters look wrong: garbled, mixed or badly spaced
           extra       a word that the design doesn't have
-          icon        a picture, icon or emoji that became a word
+          icon        an icon, emoji or control that became a word
 boxes     split       several pieces cover it
           edges       one box covers it, with a side in the wrong place
           picture     it looks right, but it is no box of its own: it can't be used or restyled
@@ -32,14 +33,18 @@ the truth) the kinds without right answers are left out, not counted as right.
 import cv2
 import numpy as np
 
-import digits
+import letters
 from scene import area, iou, overlap, whole
 
 FOUND_IOU, FOUND_PX = 0.9, 2      # a box is found at this overlap, or with every edge this close
 # A difference is seen when, softened by sigma pixels, it reaches a colour difference (CIE76)
 # over at least this many pixels: a detail, a stripe, a large area.
 SEEN = ((1.0, 10.0, 1), (1.5, 4.0, 250), (4.0, 3.0, 600))
-ALIKE = 0.71                      # likeness of a word whose letters are drawn right (set by eye on 100 pairs)
+# Likeness of a word whose letters are drawn right. By eye, at full size, half of the words
+# between 0.5 and 0.6 look damaged and one in six of those between 0.6 and 0.71, so there a
+# piece of a letter has to be missing or too many as well.
+ALIKE, DOUBTFUL, BROKEN = 0.6, 0.71, 0.17
+LINE = 41                         # pixels along which a faint line is followed
 SMALLEST = 40                     # pixels in a blemish
 
 
@@ -62,6 +67,44 @@ def visible(a, b, without=None):
         far = (np.sqrt((cv2.GaussianBlur(d, (0, 0), sigma) ** 2).sum(axis=2)) >= least).astype(np.uint8)
         _, lab, stats, _ = cv2.connectedComponentsWithStats(far)
         out |= np.concatenate([[False], stats[1:, cv2.CC_STAT_AREA] >= size])[lab]
+    return out if without is None else out | thin(d)
+
+
+def thin(d):
+    """Lines a pixel or two wide that are there in one picture only, however faint.
+
+    Softening wipes such a line out. Here the colour difference is averaged along it
+    instead, and has to be larger than on both sides of it.
+    """
+    out = np.zeros(d.shape[:2], bool)
+    strong = np.sqrt((d ** 2).sum(axis=2)) >= 4
+    for turn in (False, True):
+        e, near = (d.transpose(1, 0, 2), strong.T) if turn else (d, strong)
+        along = cv2.blur(e, (LINE, 1), borderType=cv2.BORDER_REPLICATE)
+        size = np.sqrt((along ** 2).sum(axis=2))
+        up, down = np.roll(size, 3, axis=0), np.roll(size, -3, axis=0)
+        line = ((size >= 5) & (np.maximum(up, down) < 0.4 * size) & near).astype(np.uint8)
+        _, lab, stats, _ = cv2.connectedComponentsWithStats(line)
+        line = np.concatenate([[False], stats[1:, cv2.CC_STAT_WIDTH] >= LINE])[lab]
+        out |= line.T if turn else line
+    return out
+
+
+def explained(d, where):
+    """The pixels of a lost box whose difference is just its missing colour, flat or a gradient."""
+    ys, xs = np.nonzero(where)
+    if len(ys) < 30:
+        return where
+    grid = np.stack([np.ones(len(ys)), xs / d.shape[1], ys / d.shape[0]], axis=1)
+    values = d[ys, xs]
+    off = np.abs(values - np.median(values, axis=0)).max(axis=1)
+    keep = off <= max(8, np.median(off))
+    for _ in range(3):
+        plane, *_ = np.linalg.lstsq(grid[keep], values[keep], rcond=None)
+        off = np.sqrt(((values - grid @ plane) ** 2).sum(axis=1))
+        keep = off <= max(4, 1.5 * np.median(off))
+    out = np.zeros_like(where)
+    out[ys, xs] = off < 10
     return out
 
 
@@ -114,6 +157,30 @@ def match_words(truth, page):
     return right, best, used
 
 
+def drawn(truth, page, a, b, reach, soft):
+    """The ink of two words as shares, brought to one size and one weight, and the window that slides over them."""
+    def ink(frame, box):
+        x0, y0, x1, y1 = box
+        ys = np.clip(np.arange(y0 - reach - 1, y1 + reach + 1), 0, frame.shape[0] - 1)
+        xs = np.clip(np.arange(x0 - reach - 1, x1 + reach + 1), 0, frame.shape[1] - 1)
+        crop = frame[ys][:, xs].astype(np.float32)
+        ground = np.median(np.concatenate([crop[0], crop[-1]]), axis=0)
+        crop = np.abs(crop - ground).max(axis=2)
+        return (cv2.GaussianBlur(crop, (0, 0), 1.0) if soft else crop) / max(np.percentile(crop, 98), 1)
+
+    want, have = ink(truth["frame"], a), ink(page["frame"], b)
+    have = cv2.resize(have, (want.shape[1], want.shape[0]), interpolation=cv2.INTER_LINEAR)
+    # The same word a little bolder or thinner is not a fault: give both as much ink.
+    want, have = np.clip(want, 0, 1), np.clip(have, 0, 1)
+    have = have ** min(np.linspace(1 / 1.6, 1.6, 25), key=lambda g: abs((have ** g).sum() - want.sum()))
+    window = np.ones(min(max(6, int(0.8 * (a[3] - a[1]))), want.shape[1]), np.float32)
+    return want, have, window
+
+
+def moves(m, reach):
+    return [np.roll(m, (dy, dx), axis=(0, 1)) for dy in range(-reach, reach + 1) for dx in range(-reach, reach + 1)]
+
+
 def likeness(truth, page, a, b, reach=2):
     """How alike two drawn words look at their worst letter: 1 the same, 0 nothing in common.
 
@@ -121,32 +188,30 @@ def likeness(truth, page, a, b, reach=2):
     drawings may move against each other by a few pixels, so another typeface,
     weight or spacing still looks alike, and a hole, a blot or a wrong letter doesn't.
     """
-    def ink(frame, box, pad):
-        x0, y0, x1, y1 = box
-        ys = np.clip(np.arange(y0 - pad, y1 + pad), 0, frame.shape[0] - 1)
-        xs = np.clip(np.arange(x0 - pad, x1 + pad), 0, frame.shape[1] - 1)
-        crop = frame[ys][:, xs].astype(np.float32)
-        ground = np.median(np.concatenate([crop[0], crop[-1]]), axis=0)
-        crop = np.abs(crop - ground).max(axis=2)
-        return cv2.GaussianBlur(crop, (0, 0), 1.0) / max(np.percentile(crop, 98), 1)
+    want, have, window = drawn(truth, page, a, b, reach, soft=True)
+    best = []
+    for moved in moves(have, reach):
+        both = np.convolve(np.minimum(want, moved).sum(axis=0), window, "valid")
+        either = np.convolve(np.maximum(want, moved).sum(axis=0), window, "valid")
+        best.append(np.where(either > 0.12 * either.max(), both / np.maximum(either, 1e-6), 1))
+    return float(np.max(best, axis=0).min())
 
-    pad = reach + 1
-    want, have = ink(truth["frame"], a, pad), ink(page["frame"], b, pad)
-    have = cv2.resize(have, (want.shape[1], want.shape[0]), interpolation=cv2.INTER_LINEAR)
-    # The same word a little bolder or thinner is not a fault: give both as much ink.
-    want, have = np.clip(want, 0, 1), np.clip(have, 0, 1)
-    have = have ** min(np.linspace(1 / 1.6, 1.6, 25), key=lambda g: abs((have ** g).sum() - want.sum()))
-    wide = max(6, int(0.8 * (a[3] - a[1])))
-    window = np.ones(min(wide, want.shape[1]), np.float32)
-    best = None
-    for dy in range(-reach, reach + 1):
-        for dx in range(-reach, reach + 1):
-            moved = np.roll(have, (dy, dx), axis=(0, 1))
-            both = np.convolve(np.minimum(want, moved).sum(axis=0), window, "valid")
-            either = np.convolve(np.maximum(want, moved).sum(axis=0), window, "valid")
-            alike = np.where(either > 0.12 * either.max(), both / np.maximum(either, 1e-6), 1)
-            best = alike if best is None else np.maximum(best, alike)
-    return float(best.min())
+
+def broken(truth, page, a, b, reach=2):
+    """The largest share of a letter's ink that has none near it in the other drawing."""
+    want, have, window = drawn(truth, page, a, b, reach, soft=False)
+    worst = 0
+    for one, two in ((want, have), (have, want)):
+        ink = np.convolve(one.sum(axis=0), window, "valid")
+        lost = [np.convolve(np.maximum(one - moved, 0).sum(axis=0), window, "valid") / np.maximum(ink, 1e-6)
+                for moved in moves(cv2.dilate(two, np.ones((3, 3), np.uint8)), reach)]
+        worst = max(worst, float(np.where(ink > 0.12 * ink.max(), np.min(lost, axis=0), 0).max()))
+    return worst
+
+
+def damaged(truth, page, a, b):
+    alike = likeness(truth, page, a, b)
+    return alike < ALIKE or alike < DOUBTFUL and broken(truth, page, a, b) > BROKEN
 
 
 def spacing(t, T, P):
@@ -161,7 +226,7 @@ def spacing(t, T, P):
 def words(truth, page, seen, faults):
     T, P, size = truth["words"], page["words"], truth["size"]
     right, best, used = match_words(T, P)
-    examples = digits.known(truth)
+    known = letters.Known(truth, [(t, P[right[i]] if i in right else None) for i, t in enumerate(T)])
     wrong = []
     good = 0
     for i, t in enumerate(T):
@@ -177,9 +242,9 @@ def words(truth, page, seen, faults):
                 faults.append(fault("words", "moved", b, t["text"]))
             elif colour_gap(t["colour"], p["colour"]) > 20:
                 faults.append(fault("words", "colour", b, t["text"]))
-            elif odd := digits.wrong(truth, page, t, p, examples):
-                faults.append(fault("words", "digit", b, f"{t['text']}: {odd}"))
-            elif likeness(truth, page, b, p["box"]) < ALIKE:
+            elif odd := letters.wrong(truth, page, t, p, known):
+                faults.append(fault("words", "digit" if odd[0].isdigit() else "letter", b, f"{t['text']}: {odd}"))
+            elif damaged(truth, page, b, p["box"]):
                 faults.append(fault("words", "drawn", b, t["text"]))
             else:
                 good += 1
@@ -209,7 +274,7 @@ def words(truth, page, seen, faults):
                 continue                       # an emoji that is real text
             if q["kind"] in ("photo", "drawing") and seen[y0:y1, x0:x1].mean() < 0.15:
                 continue                       # lettering inside a picture, read well
-            faults.append(fault("words", "icon", b, p["text"]))
+            faults.append(fault("words", "icon" if q["kind"] not in ("photo", "drawing") else "extra", b, p["text"]))
         else:
             faults.append(fault("words", "extra", b, p["text"]))
     return good
@@ -248,6 +313,19 @@ def boxes(truth, page, differs, faults):
             kind = "picture"
         faults.append(dict(fault("boxes", kind, t, seen=shows), near=near if kind == "edges" else None))
     return good, sum(j not in used for j in range(len(P)))
+
+
+def largest(bad, corner, shape):
+    """The largest group of damaged pixels that lie near each other, with a small margin."""
+    near = cv2.morphologyEx(np.pad(bad, 26).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
+    _, lab, stats, _ = cv2.connectedComponentsWithStats(near)
+    group = cv2.dilate((lab == 1 + stats[1:, cv2.CC_STAT_AREA].argmax()).astype(np.uint8), np.ones((13, 13), np.uint8)).astype(bool)
+    ys, xs = np.nonzero(group)
+    ys, xs = ys - 26 + corner[1], xs - 26 + corner[0]
+    ok = (ys >= 0) & (xs >= 0) & (ys < shape[0]) & (xs < shape[1])
+    out = np.zeros(shape, bool)
+    out[ys[ok], xs[ok]] = True
+    return out
 
 
 def compare(truth, page):
@@ -296,14 +374,20 @@ def compare(truth, page):
             if bad.sum() > limit and not live:
                 if not as_word:                # its fault is counted as a word already
                     faults.append(fault("pictures", "damaged", q["box"], f"{q['kind']} {bad.sum() / max(free.sum(), 1):.0%}"))
-                done[y0:y1, x0:x1] = True
+                if small:
+                    done[y0:y1, x0:x1] = True
+                else:                          # its largest damaged place; others inside are blemishes
+                    done |= largest(bad, (x0, y0), done.shape)
             elif not as_word:
                 good += 1
         out["pictures"] = dict(right=good, all=len(truth["pictures"]))
 
     # The outline and shadow of a box that is wrong already.
+    d = lab_image(truth["frame"]) - lab_image(page["frame"])
     for f in faults:
-        if f["group"] == "boxes":
+        if f["group"] == "boxes" and not f["seen"]:
+            f.pop("near", None)                # nothing to see, so nothing to leave out
+        elif f["group"] == "boxes":
             x0, y0, x1, y1 = whole(f["box"], size, 6)
             ring = np.zeros(seen.shape, bool)
             ring[y0:y1, x0:x1] = True
@@ -313,6 +397,13 @@ def compare(truth, page):
                 fill(ring, [b for b in both if area(b)], size, 0, False)
             elif f["kind"] == "split" and x1 - x0 > 24 and y1 - y0 > 24:
                 ring[y0 + 12:y1 - 12, x0 + 12:x1 - 12] = False
+            elif f["kind"] in ("lost", "picture"):   # its outline and its missing colour, not what stands in it
+                if x1 - x0 > 30 and y1 - y0 > 30:
+                    inner = np.zeros(seen.shape, bool)
+                    inner[y0 + 12:y1 - 12, x0 + 12:x1 - 12] = True
+                    ring &= ~inner
+                    part = np.s_[y0:y1, x0:x1]
+                    ring[part] |= explained(d[part], (seen & inner & ~text)[part])
             f.pop("near", None)
             done |= ring
     rest = visible(truth["frame"], page["frame"], done) & ~done
@@ -332,16 +423,16 @@ def compare(truth, page):
 
 def total(results):
     """The sum over pages: shares, the worst page of each kind, and how many pages are clean."""
-    out = dict(pages=len(results), clean=sum(r["clean"] for r in results),
-               faults=sum(len(r["faults"]) for r in results),
-               seen=sum(f["seen"] for r in results for f in r["faults"]))
+    out = dict(pages=len(results), clean=sum(r.get("clean", False) for r in results),
+               faults=sum(len(r.get("faults", [])) for r in results),
+               seen=sum(f["seen"] for r in results for f in r.get("faults", [])))
     for g in ("words", "boxes", "pictures"):
         have = [r[g] for r in results if g in r and r[g]["all"]]
         out[g] = dict(right=sum(h["right"] for h in have), all=sum(h["all"] for h in have),
                       worst=round(min((h["right"] / h["all"] for h in have), default=1), 4))
     kinds = {}
     for r in results:
-        for f in r["faults"]:
+        for f in r.get("faults", []):
             key = f"{f['group']}: {f['kind']}"
             kinds[key] = kinds.get(key, 0) + 1
     out["kinds"] = dict(sorted(kinds.items(), key=lambda kv: -kv[1]))

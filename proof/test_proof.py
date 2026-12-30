@@ -118,6 +118,20 @@ class PlantedFaults(unittest.TestCase):
                     w["text"] = "12%"              # the code is right, only the drawing isn't
             self.assertIn("digit", [f["kind"] for f in score.compare(self.truth, page)["faults"]], wrong)
 
+    def test_letter_drawn_like_another(self):
+        for right, wrong in (("Weekly", "Wookly"), ("Progress", "Progross"), ("Continue", "Continuc"),
+                             ("lessons", "lossons"), ("last", "lost"), ("than", "thon")):
+            page = self.look(PAGE.replace(right, wrong))
+            for w in page["words"]:
+                if w["text"] == wrong:
+                    w["text"] = right
+            got = [(f["kind"], f["text"].split(":")[0]) for f in score.compare(self.truth, page)["faults"]]
+            self.assertIn(("letter", right), got, wrong)
+
+    def test_letters_in_another_typeface_are_letters_still(self):
+        page = self.look(PAGE.replace("</style>", "p{font-family:'Liberation Sans'!important}</style>", 1))
+        self.assertEqual([f for f in score.compare(self.truth, page)["faults"] if f["kind"] in ("letter", "digit")], [])
+
     def test_lost_percent_sign(self):
         self.assertIn("misread", [f["kind"] for f in self.faults(PAGE.replace("12% more", "12 more"))])
 
@@ -154,6 +168,39 @@ class PlantedFaults(unittest.TestCase):
 
     def test_missing_card(self):
         self.only(style("card", "display:none"), "boxes", "lost")
+
+    BLOT = '<i style="left:300px;top:200px;width:60px;height:40px;background:#dc2626"></i>'
+
+    def test_a_fault_inside_a_lost_card_still_counts(self):
+        alone = len(self.faults(style("card", "display:none")))
+        both = self.faults(style("card", "display:none").replace("</body>", self.BLOT + "</body>"))
+        self.assertEqual(len(both), alone + 1, both)
+
+    def test_two_damaged_places_in_a_photo_count_twice(self):
+        spot = '<i style="left:%dpx;top:%dpx;width:40px;height:30px;background:#7c3aed"></i>'
+        one = self.faults(add(spot % (490, 110)))
+        two = self.faults(add(spot % (490, 110) + spot % (780, 270)))
+        self.assertEqual((len(one), len(two)), (1, 2), two)
+
+    def test_faint_lines(self):
+        lines = "".join(f'<i style="left:{x}px;top:{y}px;width:{w}px;height:{h}px;background:#d9dde1"></i>'
+                        for x, y, w, h in ((480, 500, 300, 1), (480, 540, 300, 1), (860, 420, 1, 150)))
+        truth = self.look(add(lines))
+        got = score.compare(truth, self.look(PAGE))["faults"]
+        self.assertEqual([f["kind"] for f in got], ["blemish"] * 3, got)
+
+    def test_tight_heading_is_measured_by_its_own_ink(self):
+        tight = add('<p style="left:480px;top:470px;font-size:48px;line-height:30px;font-weight:700">Hgly\nHgly</p>')
+        a, b = [w["box"] for w in self.look(tight)["words"] if w["text"] == "Hgly"]
+        for p, q in zip(a, b):                 # a pixel may hide under the other line's ink
+            self.assertAlmostEqual(q - p, 30 if (p, q) in ((a[1], b[1]), (a[3], b[3])) else 0, delta=1)
+
+    def test_a_crashed_or_missing_page_is_not_left_out(self):
+        import run
+        good = dict(name="a", words=dict(right=8, all=10), faults=[], clean=True, blemishes=0, image_share=0, mae=1)
+        text = run.summary([good, dict(name="b", crashed=True, words=dict(right=0, all=10))], "t", ["a", "b", "c"])
+        self.assertIn("| words | 8 | 20 | 40.0% | 0.0% |", text)
+        self.assertIn("NOT COMPLETE", text)
 
     def test_split_button(self):
         got = self.faults(style("button", "display:none").replace("</body>",
