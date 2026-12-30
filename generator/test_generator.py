@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import warnings
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -466,6 +467,65 @@ class BoxTests(unittest.TestCase):
         self.assertBox(found, (100, 100, 400, 110))
         self.assertBox(found, (100, 100, 220, 110), 3)
 
+    def test_a_bar_whose_last_pixels_waver_keeps_its_length(self):
+        img = canvas((250, 252, 254))
+        img[797:810, 460:537] = (212, 216, 231)
+        for x, colour in ((536, (209, 211, 224)), (537, (213, 216, 229)), (538, (226, 229, 237)), (539, (246, 249, 254))):
+            img[797:810, x] = colour
+        bar = segment.Container((460, 797, 538, 810), segment.Fill("solid", (212, 216, 231)), traced=True)
+        segment.settle_box(img, bar)
+        self.assertEqual(bar.box, (460, 797, 539, 810))
+
+    def test_a_faint_line_beside_a_field_is_not_its_side(self):
+        img = canvas((0, 22, 54))
+        img[10:58, 332:984] = (38, 62, 96)
+        shapes = [((x, 10, 984, 58), None, (0,) * 4) for x in (332, 312)]
+        self.assertFalse(segment.reaches_past(img, shapes[0][0], shapes))
+        self.assertTrue(segment.reaches_past(img, shapes[1][0], shapes))
+        shapes = [((332, 10, b, 58), None, (0,) * 4) for b in (984, 1010)]
+        self.assertTrue(segment.reaches_past(img, shapes[1][0], shapes))
+        img[10:58, 332:400] = (200, 90, 20)              # a bar that is partly filled
+        img[10:58, 984:1010] = (80, 100, 140)
+        self.assertFalse(segment.reaches_past(img, shapes[1][0], shapes))
+
+    def test_a_card_whose_head_has_the_page_colour_stays_whole(self):
+        page, line = (241, 245, 249), (203, 213, 225)
+        img = canvas(page)
+        img[60:360, 60:420] = line
+        img[61:359, 61:419] = 255
+        img[61:106, 61:419] = page
+        img[106, 61:419] = line
+        found = list(emit.walk(segment.analyze_plate(img)[0]))
+        self.assertBox(found, (60, 60, 420, 360))
+        strip = [((60, y, 420, 360), None, (0,) * 4) for y in (60, 106)]
+        self.assertFalse(segment.reaches_past(img, strip[0][0], strip))
+        img[60:106] = page
+        img[60, 60:420] = img[60:106, 60] = img[60:106, 419] = (237, 241, 245)     # a faint line is one too
+        self.assertFalse(segment.reaches_past(img, strip[0][0], strip))
+        img[60:106] = page                               # without the lines around it, it is the page
+        self.assertTrue(segment.reaches_past(img, strip[0][0], strip))
+
+    def test_a_box_at_the_edge_of_the_picture_has_nothing_past_it(self):
+        img = canvas((250, 250, 250))
+        img[600:864, 300:600] = (30, 60, 90)
+        shapes = [((300, 600, 600, y), None, (0,) * 4) for y in (800, 864)]
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertFalse(segment.reaches_past(img, shapes[1][0], shapes))
+
+    def test_a_card_in_a_card_of_its_colour_is_found(self):
+        img = canvas((236, 240, 248))
+        paint_round_rect(img, (268, 610, 759, 842), 16, (252, 252, 254))
+        inner = segment.Container((285, 739, 430, 823), segment.Fill("solid", (252, 252, 254)))
+        outer = segment.Container((268, 610, 759, 842), segment.Fill("solid", (252, 252, 254)), traced=True)
+        self.assertEqual(segment.add_outlined(img, [inner], [outer]), [outer])
+        img[736:826, 282:433] = 242
+        img[739:823, 285:430] = (252, 252, 254)
+        self.assertEqual(segment.add_outlined(img, [inner], [outer]), [inner, outer])
+        row = segment.Container((270, 739, 757, 823), segment.Fill("solid", (252, 252, 254)))
+        img[[737, 824], 268:759] = 200                   # between two lines, from side to side
+        self.assertEqual(segment.add_outlined(img, [row], [outer]), [outer])
+
     def test_a_small_badge_is_found(self):
         img = canvas((255, 255, 255))
         paint_round_rect(img, (300, 300, 336, 318), 9, (220, 252, 231))
@@ -691,6 +751,11 @@ class BoxTests(unittest.TestCase):
             wide = segment.Container((0, 739, 1536, 825), segment.Fill("solid", (255, 255, 255)))    # a footer
             segment.take_in_photos(img, [wide], [(0, 664, 1536, 739)])
             self.assertEqual(wide.box, (0, 739, 1536, 825))
+            card.box, card.radius = (445, 739, 590, 825), (10, 8, 12, 12)    # a trace of the photo's own round corner
+            segment.take_in_photos(img, [section], [(440, 662, 593, 739)])
+            self.assertEqual(card.box, (445, 664, 590, 825))
+            img[739:825, 445:590] = (246, 248, 251)
+            paint_round_rect(img, (445, 739, 590, 825), 12, (255, 255, 255))
             card.box, card.radius = (445, 739, 590, 825), (12,) * 4    # its own top is there: no part of a card
             segment.take_in_photos(img, [section], [(440, 662, 593, 739)])
             self.assertEqual(card.box, (445, 739, 590, 825))
@@ -719,6 +784,16 @@ class BoxTests(unittest.TestCase):
         segment.take_in_photos(img, [card], [(400, 300, 700, 446)])
         self.assertEqual(card.box, (400, 450, 700, 600))
 
+    def test_a_round_card_below_a_photo_is_not_taken_in(self):
+        for page, radius in (((248, 250, 252), 4), ((252, 252, 253), 12), ((255, 255, 255), 12)):
+            img = canvas(page)
+            img[30:140, 30:155] = np.random.default_rng(0).integers(0, 255, (110, 125, 3))
+            paint_round_rect(img, (30, 148, 155, 258), radius, (255, 255, 255))
+            card = segment.Container((30, 148, 155, 258), segment.Fill("solid", (255, 255, 255)), radius=(radius,) * 4)
+            with self.subTest(page=page, radius=radius):
+                segment.take_in_photos(img, [card], [(30, 30, 155, 148)])
+                self.assertEqual(card.box, (30, 148, 155, 258))
+
     def test_a_picture_of_one_row_has_no_sides(self):
         for shape in ((1, 9), (9, 1), (1, 1)):
             self.assertFalse(segment.sides_beside(np.zeros(shape + (3,), np.uint8), np.ones(shape, bool)).any())
@@ -728,6 +803,18 @@ class BoxTests(unittest.TestCase):
         photo = np.random.default_rng(0).integers(60, 230, (20, 30, 3)).astype(np.uint8)
         img[130:250, 120:260] = cv2.resize(photo, (140, 120), interpolation=cv2.INTER_CUBIC)
         self.assertEqual(segment.lift(img, (100, 110, 280, 270), [], canvas((255, 255, 255)), largest=10**6).shape[2], 3)
+
+    def test_pictures_that_overlap_are_not_mixed(self):
+        img = canvas((250, 250, 250))
+        cv2.circle(img, (130, 130), 9, (20, 20, 20), 3)
+        boxes = [(112, 112, 148, 148), (130, 112, 166, 148), (112, 200, 148, 236)]
+        img[212:224, 124:136] = 20
+        shown = img * 0 + 250.0
+        for (x0, y0, x1, y1), p in zip(boxes, segment.lift_all(img, boxes, [], canvas((250, 250, 250)))):
+            alpha = p[..., 3:] / 255 if p.shape[2] == 4 else 1.0
+            shown[y0:y1, x0:x1] = p[..., :3] * alpha + shown[y0:y1, x0:x1] * (1 - alpha)
+        self.assertLess(np.abs(shown - img).max(), 5)
+        self.assertEqual([p.shape[2] for p in segment.lift_all(img, boxes, [], canvas((250, 250, 250)))], [4, 3, 4])
 
     def test_a_part_of_a_photo_is_not_lifted(self):
         img = canvas((40, 40, 40))
@@ -859,6 +946,22 @@ class BoxTests(unittest.TestCase):
         card.children = [bar]
         kept = segment.drop_inside_rasters([card, patch], [(0, 0, 1536, 600)])
         self.assertEqual([c.box for c in emit.walk(kept)], [card.box, bar.box])
+        card.box = (100, 100, 500, 610)                  # it reaches past the picture's edge
+        card.children, bar.parent = [bar], card
+        kept = segment.drop_inside_rasters([card], [(0, 0, 1536, 600)])
+        self.assertEqual([c.box for c in emit.walk(kept)], [card.box, bar.box])
+        card.kind = "region"                             # a flat part of the photo is no card
+        card.children, bar.parent = [bar], card
+        kept = segment.drop_inside_rasters([card], [(0, 0, 1536, 600)])
+        self.assertEqual([c.box for c in emit.walk(kept)], [card.box])
+
+    def test_a_small_box_on_a_large_panel_over_a_photo_stays(self):
+        fill = segment.Fill("solid", (255, 255, 255))
+        panel = segment.Container((120, 80, 980, 625), fill)     # 61 % of the picture
+        chip = segment.Container((180, 400, 250, 426), fill, traced=True, parent=panel)
+        panel.children = [chip]
+        kept = segment.drop_inside_rasters([panel], [(0, 0, 1100, 700)])
+        self.assertEqual([c.box for c in emit.walk(kept)], [panel.box, chip.box])
 
     def shadowed(self, page, box, dy, blur, alpha, radius=8):
         """A white card with a soft shadow, as a browser draws `0 {dy}px {blur}px rgba(0,0,0,{alpha})`."""
