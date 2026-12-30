@@ -353,7 +353,7 @@ byte-identical to the ones built here.
 
 ## Results
 
-The generated rows are the CI run of 912eb13 on 2026-12-30 with Chrome
+The generated rows are the CI run of 7fa6075 on 2026-12-30 with Chrome
 158.0.8127.88, viewport 1536×864 at 1×, read with text-reader. A local run
 with Chrome 159.0.8154.112 gave the same MAE within 0.01. The prototype rows
 are local. The
@@ -361,10 +361,10 @@ references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 
 | Page | Kind | MAE | Raster coverage | Text recall | Matched text area | Text offset | Text colour ΔE00 | DOM text chars |
 |---|---|---|---|---|---|---|---|---|
-| Student `21320(7).webp` | generated | **3.088** | 27.3% | **93.9%** | 98.3% | **0.17 px** | **2.17** | 969 |
-| Teacher `21325(7).webp` | generated | **3.369** | 30.1% | **97.2%** | 99.3% | **0.96 px** | **2.54** | 1216 |
-| Rabbi `21326(1).webp` | engine test artifact (holdout) | **2.720** | 31.0% | **97.2%** | 99.3% | **0.21 px** | **1.92** | 897 |
-| Staff `21327(1).webp` | engine test artifact (holdout) | **3.247** | 29.5% | **95.7%** | 98.7% | **0.40 px** | **2.16** | 1330 |
+| Student `21320(7).webp` | generated | **2.655** | 31.4% | **94.4%** | 99.2% | **0.17 px** | **2.15** | 969 |
+| Teacher `21325(7).webp` | generated | **2.847** | 32.3% | **97.2%** | 98.9% | **0.55 px** | **2.38** | 1216 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **2.385** | 34.0% | **97.2%** | 99.7% | **0.21 px** | **1.92** | 897 |
+| Staff `21327(1).webp` | engine test artifact (holdout) | **2.901** | 33.4% | **95.7%** | 98.7% | **0.40 px** | **2.16** | 1330 |
 | Student v25 | hand-made prototype | 19.535 | 7.3% | 48.0% | 93.7% | 14.12 px | 4.60 | 1081 |
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.1% | 94.4% | 13.44 px | 5.10 | 1284 |
 
@@ -460,7 +460,7 @@ not read, or were read and then dropped.
 | Signs and dashes beside words are text, harder checks on digits | 3.961 / 91.8% | 4.474 / 95.1% | 3.628 / 96.5% | 4.420 / 94.8% |
 | Boxes from edges and outlines instead of a colour split | 3.798 / 96.4% | 4.208 / 96.3% | 3.432 / 95.2% | 4.152 / 96.2% |
 | Letters, thickness and gaps for each line | **3.088** / 93.9% | **3.369** / 97.2% | **2.720** / 97.2% | **3.247** / 95.7% |
-| Touch-ups beside boxes, rings, cards without their shadow | **3.523** / 96.4% | **3.910** / 96.8% | **3.159** / 95.2% | **3.870** / 96.2% |
+| Touch-ups beside boxes, rings, cards without their shadow | **2.655** / 94.4% | **2.847** / 97.2% | **2.385** / 97.2% | **2.901** / 95.7% |
 
 Each cell is MAE / text recall. The start row's recall is rescored with the
 in-line "&" counted, which changes it by up to 0.3 points from the table at
@@ -536,25 +536,32 @@ had opened the outline, and the header was lost.
 
 The next step looked at every fault left on those seven pages. Most had one
 cause: images kept 6px clear of every box outline, so whatever ran along a
-box was lost. Touch-ups (step 5) draw it. By the same version of the score:
+box was lost. Touch-ups (step 5) draw it. By the score of c323a19, all pages
+built on that commit and on this step:
 
-| Faults a person can see | Before the box step | After it | With touch-ups |
+| Faults a person can see | Before | With touch-ups | The same pages without them |
 |---|---|---|---|
-| Seven pages of other websites | 156 | 173 | 70 |
-| 29 practice pages | 310 | 208 | 76 |
-| The four designs | 127 | 105 | 54 |
+| Seven pages of other websites | 151 | 66 | 141 |
+| 29 practice pages | 196 | 65 | 177 |
+| The four designs | 109 | 39 | 104 |
 
-Pictures right on the practice pages went from 234 to 248 of 255 and boxes
-from 257 to 258 of 297. Nearly all of the drop is the touch-ups' doing:
-taken out again, the pages show 167, 208 and 104 faults. They repair what is
-seen, not how the page is built, so words and boxes right stay the same. On the four designs six cards that had included their
-shadow now end where they should. The price is more image: on average 49.0% to 51.1% of the frame on
-the seven pages and 29.5% to 31.5% on the four designs, in up to 150 small
-pieces. (The practice pages went from 13.5% to 13.1%, but only because one
-page had been mostly image.) The touch-ups' own pixels are 0.4% to 1.8% of the
-frame, and 344 of 1805 are CSS lines.
-Touch-ups hide a wrong border or radius instead of correcting it, so a page
-that looks right can still hold a box with a slightly wrong style.
+So most of the drop is the touch-ups' doing: they repair what is seen, not how
+the page is built. The last column still has the touch-ups that CSS draws (297
+of 1804 are straight lines). Words right stay the same (1886 of 1949 on the
+practice pages, 759 of 783 on the four designs; 1100 to 1102 of 1137 on the
+seven), pictures right go from 234 to 249 of 255 on the practice pages, and
+boxes from 264 to 263 of 300 and from 105 to 104 of 120, partly
+because touch-ups beside a box confuse the score: Teacher's sidebar is drawn
+just as before and counts as lost. On the four designs
+six cards that had included their shadow now end where they should.
+
+The price is more image: on average 49.0% to 51.6% of the frame on the seven
+pages and 29.5% to 32.8% on the four designs, up to 5 points on one page, in up
+to 150 small pieces. (The practice pages went from 13.5% to 13.3%, but only
+because one page had been mostly image.) Touch-ups hide a wrong border or
+radius instead of correcting it, so a page that looks right can still hold a
+box with a slightly wrong style. Nearly all of the CSS lines lie along the edge
+of a box of the page, so its own border is what should be corrected next.
 
 Teacher's hero photo stopped at y=306, but its soft lower edge runs under
 the row of tiles to y≈363, and the page colour showed there as a white band.
