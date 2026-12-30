@@ -6,7 +6,7 @@ folder counts those faults one by one, on designs that the generator was not mad
 
     python proof/run.py                    # build and judge the 29 practice pages
     python proof/run.py NAME ...           # some of them (python proof/pages.py --list)
-    python proof/run.py --reader ppocr     # with the other text reader
+    python proof/run.py --reader ppocr     # with another text reader (tesseract, ppocr)
     python proof/run.py --dorshav          # the four DorShav designs
     python proof/run.py --labels FOLDER    # other designs with hand-made answers
     python proof/run.py --rescore          # judge finished builds again after a change here
@@ -35,11 +35,16 @@ same letters, in its place, in its colour and drawn properly; a box has to be on
 with every edge within 2 pixels (or 90% overlap); a picture has to look the same; and no
 other patch of the page may look different. Each fault says whether it can be **seen**.
 The rest look right but are built wrong, such as a word that is only part of an image.
+So is an image laid over a wrong line or border to hide it (`patch`): the page looks right, and
+the mistake is still in it. Where a design's pictures have no right answers, that can't be told.
+So when a build reports such images (`touch_up_boxes` in `report.json`), each page is judged a
+second time with them taken out. **Compare engines by that number, "without touch-ups"**, with the
+share of the page that is image beside it: a page that is one big image looks right as well.
 
 Faults don't hide each other: where a box is lost, a blemish inside it still counts, and so
 does every other damaged place in a photo, however large the photo is. What is clearly one
 mistake is one blemish: marks right on the outline of one box, marks within 40 pixels of each
-other in one picture, or a line that words cut into pieces. An edge may be one pixel off.
+other in one picture, or one line in pieces (cut by words, or with short gaps). An edge may be one pixel off.
 
 A page whose build crashed counts as all wrong. A summary says which pages are missing, and
 which results come from another reader or from an older version of the score.
@@ -66,25 +71,27 @@ website are not at a fixed version, so that can happen. After a wanted change:
 
 ## Where it stands (30 December 2026)
 
-"Now" is the generator with the text fix (d577861) and its text-reader. The two columns
-before it are the generator at 005836d, without that fix. The boxes are the same work in all three.
+"Now" is the generator at c4bbe7c, with its text fix, text-reader and new way to find boxes. The
+two columns before it are the generator at 005836d, without them.
 
 | | Before, Tesseract | Before, PP-OCRv6 | Now |
 |---|---|---|---|
-| **29 practice pages:** words right, of 1949 | 1571 (80.6%) | 1771 (90.9%) | 1863 (95.6%) |
-| Boxes right, of 297 | 155 (52.2%) | 175 (58.9%) | 178 (59.9%) |
-| Pictures right, of 255 | 230 (90.2%) | 226 (88.6%) | 231 (90.6%) |
-| Faults, and how many can be seen | 738, 379 | 523, 348 | 432, 310 |
-| Pages without a fault | 0 | 1 | 1 |
-| **Four DorShav designs:** words right, of 783 | 692 (88.4%) | 723 (92.3%) | 760 (97.1%) |
-| Boxes right, of 120 | 62 (51.7%) | 59 (49.2%) | 59 (49.2%) |
-| Faults, and how many can be seen | 245, 151 | 204, 127 | 168, 127 |
+| **29 practice pages:** words right, of 1949 | 1571 (80.6%) | 1771 (90.9%) | 1877 (96.3%) |
+| Boxes right, of 300 | 165 (55.0%) | 183 (61.0%) | 264 (88.0%) |
+| Pictures right, of 255 | 230 (90.2%) | 226 (88.6%) | 234 (91.8%) |
+| Faults, and how many can be seen | 766, 369 | 525, 336 | 284, 203 |
+| Pages without a fault | 0 | 1 | 2 |
+| **Four DorShav designs:** words right, of 783 | 692 (88.4%) | 723 (92.3%) | 761 (97.2%) |
+| Boxes right, of 120 | 65 (54.2%) | 63 (52.5%) | 105 (87.5%) |
+| Faults, and how many can be seen | 249, 155 | 213, 136 | 129, 107 |
 
-No page crashed. The words are far better; the page as a whole is not much, because two boxes
-in five are still wrong and 194 places are damaged. On the worst practice page 78% of the words are right.
+No page crashed, and none of these builds has touch-ups. Of the faults that can be seen on the
+practice pages, 119 are blemishes: lost lines, cut shadows and damaged places in photos. The text and
+box methods were tuned on the practice pages, so only the final pages can show how the
+generator does on websites it has never met.
 
-Counts published before this date came from earlier versions of the score and can't be
-compared with these.
+Counts published before this came from earlier versions of the score and can't be compared
+with these.
 
 ## What this doesn't show
 
@@ -98,6 +105,7 @@ compared with these.
   typefaces, it finds 95%. It doesn't find letters that melt together ("burn" as "bum"), O for 0,
   I for l, or capitals for small letters of the same shape, and now and then it marks a crowded
   letter that is fine. A page that passes can still have a wrong small letter or digit.
+- Small marks along the outline of one box count once, however many there are.
 - Where a box is lost, a very faint patch inside it counts as part of the lost box.
 - A thin line through a word (2 pixels) is missed; a thicker one is found.
 - A word that is evenly bolder or thinner than in the design is not a fault yet.

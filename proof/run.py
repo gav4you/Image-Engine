@@ -78,11 +78,25 @@ def version():
     return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in files)).hexdigest()[:12]
 
 
-def judge(browser, html, truth):
-    """The faults of one finished page against the right answers."""
+TAKE_OUT = """(boxes) => {
+  let n = 0;
+  for (const i of document.querySelectorAll('img')) {
+    const r = i.getBoundingClientRect(), b = [r.left, r.top, r.right, r.bottom];
+    if (boxes.some(q => q.every((v, k) => Math.abs(v - b[k]) <= 0.6))) { i.remove(); n++; }
+  }
+  return n;
+}"""
+
+
+def judge(browser, html, truth, without=()):
+    """The faults of one finished page against the right answers; `without` the images in these boxes."""
     browser.resize(truth["size"])
     browser.fresh()
     browser.load(html)
+    if without:
+        n = browser.evaluate(TAKE_OUT, [list(b) for b in without])
+        if n < len(without):
+            raise ValueError(f"only {n} of {len(without)} touch-ups are in the page")
     page = scene.read(browser)
     return score.compare(truth, page), page
 
@@ -110,9 +124,14 @@ def one(browser, name, truth, out, reader, again=False):
         if again:
             html = (out / "index.html").read_text(encoding="utf-8")
             report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            stamp["reader"] = report.get("reader", reader)       # the one it was built with
         else:
             html, report = build(design, out, name, holdout=True, browser=browser, log=lambda *_: None, reader=reader)
         result, page = judge(browser, html, truth)
+        # Small images that the generator laid over what it had drawn wrong: how is the page without them?
+        added = report.get("touch_up_boxes", [])
+        bare = judge(browser, html, truth, added)[0] if added else result
+        result.update(touch_ups=len(added), seen_without=sum(f["seen"] for f in bare["faults"]))
     except Exception:                                        # noqa: BLE001
         (out / "crash.txt").write_text(traceback.format_exc())
         print(f"{name}: CRASHED, see {out / 'crash.txt'}", flush=True)
@@ -143,6 +162,10 @@ def summary(results, title, wanted, reader=None):
     lost = [n for n in wanted if n not in {r["name"] for r in results}]
     out = [f"# {title}", "", f"{t['pages']} pages, {t['clean']} without a fault, {t['faults']} faults, "
            f"{t['seen']} of which can be seen.", ""]
+    if any(r.get("touch_ups") for r in results):
+        out += [f"**Without the {sum(r.get('touch_ups', 0) for r in results)} touch-ups "
+                f"{sum(r.get('seen_without', 0) for r in results)} faults can be seen.** Touch-ups are small images "
+                "that the generator laid over places it had drawn wrong: they hide a mistake and don't mend it.", ""]
     if crashed:
         out += [f"**{len(crashed)} crashed** and count as all wrong, but add no faults: {', '.join(crashed)}.", ""]
     if lost:
@@ -157,12 +180,12 @@ def summary(results, title, wanted, reader=None):
         if t[g]["all"]:
             out.append(f"| {g} | {t[g]['right']} | {t[g]['all']} | {t[g]['right'] / t[g]['all']:.1%} | {t[g]['worst']:.1%} |")
     out += ["", "| Fault | Count |", "|---|---|"] + [f"| {k} | {v} |" for k, v in t["kinds"].items()]
-    out += ["", "| Page | Words | Boxes | Pictures | Blemishes | Faults | Seen | Page is image | Mean error |",
-            "|---|---|---|---|---|---|---|---|---|"]
+    out += ["", "| Page | Words | Boxes | Pictures | Blemishes | Faults | Seen | Without touch-ups | Images | Page is image | Mean error |",
+            "|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in sorted(results, key=lambda r: -len(r.get("faults", [0] * 9999))):
-        out.append(f"| {r['name']} | crashed | | | | | | | |" if r.get("crashed") else
+        out.append(f"| {r['name']} | crashed | | | | | | | | | |" if r.get("crashed") else
                    f"| {r['name']} | {share(r, 'words')} | {share(r, 'boxes')} | {share(r, 'pictures')} | "
-                   f"{r['blemishes']} | {len(r['faults'])} | {sum(f['seen'] for f in r['faults'])} | {r['image_share']:.0%} | {r['mae']} |")
+                   f"{r['blemishes']} | {len(r['faults'])} | {sum(f['seen'] for f in r['faults'])} | {r.get('seen_without', '–')} | {r.get('images', '–')} | {r['image_share']:.0%} | {r['mae']} |")
     return "\n".join(out) + "\n"
 
 
@@ -175,7 +198,8 @@ def main():
     ap.add_argument("--part", default="1/1")
     ap.add_argument("--summary", action="store_true", help="only sum up the pages that are built already")
     ap.add_argument("--rescore", action="store_true", help="judge the pages that are built already again")
-    ap.add_argument("--reader", choices=ocr.READERS, default="tesseract")
+    ap.add_argument("--reader", choices=ocr.READERS, default=ocr.READERS[0],
+                    help="text reader (default %(default)s)")
     ap.add_argument("--out")
     args = ap.parse_args()
     if sum(map(bool, (args.final, args.dorshav, args.labels))) > 1:
