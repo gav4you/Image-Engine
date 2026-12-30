@@ -193,10 +193,10 @@ class PlantedFaults(unittest.TestCase):
 
     def test_a_result_of_another_run_is_named(self):
         import run
-        made = dict(name="a", words=dict(right=8, all=10), faults=[], clean=True, blemishes=0, image_share=0, mae=1, seen_without=0)
+        made = dict(name="a", words=dict(right=8, all=10), faults=[], clean=True, blemishes=0, image_share=0, mae=1, seen_without=0, right_without={})
         now = dict(made, reader="ppocr", score=run.version())
         self.assertNotIn("NOT ONE RUN", run.summary([now], "t", ["a"], "ppocr"))
-        unasked = {k: v for k, v in now.items() if k != "seen_without"}
+        unasked = {k: v for k, v in now.items() if k != "right_without"}
         for old in (made, dict(now, reader="tesseract"), dict(now, score="other"), unasked):
             self.assertIn("NOT ONE RUN", run.summary([old], "t", ["a"], "ppocr"))
 
@@ -279,7 +279,7 @@ class PlantedFaults(unittest.TestCase):
 
     def test_a_crashed_or_missing_page_is_not_left_out(self):
         import run
-        good = dict(name="a", words=dict(right=8, all=10), faults=[], clean=True, blemishes=0, image_share=0, mae=1, seen_without=0)
+        good = dict(name="a", words=dict(right=8, all=10), faults=[], clean=True, blemishes=0, image_share=0, mae=1, seen_without=0, right_without={})
         text = run.summary([good, dict(name="b", crashed=True, words=dict(right=0, all=10))], "t", ["a", "b", "c"])
         self.assertIn("| words | 8 | 20 | 40.0% | 0.0% |", text)
         self.assertIn("NOT COMPLETE", text)
@@ -345,7 +345,9 @@ class PlantedFaults(unittest.TestCase):
             (out / "report.json").write_text(json.dumps(dict(score=dict(mae=0), touch_up_boxes=[[490, 494, 710, 514]])))
             got = run.one(self.browser, "a", self.truth, out, "ppocr", again=True)
         self.assertEqual((sum(f["seen"] for f in got["faults"]), got["seen_without"], got["touch_ups"]), (0, 1, 1))
-        self.assertIn("Without the 1 touch-ups 1 faults", run.summary([got], "t", ["a"]))
+        said = run.summary([got], "t", ["a"])
+        self.assertIn("Without the 1 touch-ups 1 faults", said)
+        self.assertIn("Right without them: 12 of 12 words, 3 of 3 boxes, 3 of 3 pictures.", said)
 
     def test_a_dot_may_be_a_pixel_off_but_not_gone(self):
         dot = '<span style="position:absolute;left:%spx;top:560px;font:11px sans-serif;color:#71717a">·</span>'

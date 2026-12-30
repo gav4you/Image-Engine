@@ -40,6 +40,8 @@ the mistake is still in it. Where a design's pictures have no right answers, tha
 So when a build reports such images (`touch_up_boxes` in `report.json`), each page is judged a
 second time with them taken out. **Compare engines by that number, "without touch-ups"**, with the
 share of the page that is image beside it: a page that is one big image looks right as well.
+A touch-up on the edge of a box can make a good box count as lost, so the boxes right without them
+are the ones to compare too.
 
 Faults don't hide each other: where a box is lost, a blemish inside it still counts, and so
 does every other damaged place in a photo, however large the photo is. What is clearly one
