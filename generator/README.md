@@ -185,8 +185,9 @@ drawing it in the same headless Chrome that scores the page.
    held to more, because a misread number drawn like the picture would look
    right: the holes of every digit must sit where that digit has them, and a
    "2", "3", "4" or "5" must have its ink on the right side. Tried with each
-   digit drawn as each other one, in IESans and 14 other fonts, none gets
-   through. Letters have no such proof: a misread letter can still be drawn
+   digit drawn cleanly as each other one, in IESans and more than 20 other
+   fonts, none gets through. Blurred like 11 to 16px print, about 1 in 100
+   still does. Letters have no such proof: a misread letter can still be drawn
    like the one in the picture. Where two or three
    samples disagree (median registered error above 0.02), the first that is
    sound is used alone, or IESans if they are digits. A hanging "J" can put a whole line's baseline too
@@ -693,8 +694,12 @@ Faults that change what the page says:
   right and its text is wrong. Digits are checked harder (see step 7).
 - **Two digits far apart can be read as one number**: "7 9" in very small
   print came out as "79". That is text-reader's reading.
+- **A minus with a space before its number is lost** ("− 40" gives "40"),
+  because text-reader does not return it. It is still seen in the picture.
+- **A crossed-out price loses most of its line**, so it can look current.
 - **A doubtful sign is not live text.** Under 75% sure for "<" and ">", or 90%
-  for the others, it stays in the picture, and copied text lacks it.
+  for the others, it stays in the picture, and copied text lacks it. On a dark
+  background that happens more often.
 - **One number is not live text.** Staff's large "+12%" stays in the
   picture. Its "+" is far smaller than IESans's, and as live text its digits
   ran into each other.

@@ -647,7 +647,9 @@ class ReaderTests(unittest.TestCase):
 
     def test_signs_beside_numbers_are_text_and_dividers_are_not(self):
         def kept(*texts):
-            words = [ocr.Word(t, 99.0, (60 * i, 0, 60 * i + 50, 20), "textreader") for i, t in enumerate(texts)]
+            # A "<" is lower than the words around it.
+            words = [ocr.Word(t, 99.0, (60 * i, 4 * (t[0] in "<>"), 60 * i + 50, 20 - 4 * (t[0] in "<>")),
+                              "textreader") for i, t in enumerate(texts)]
             return [w.text for w in ocr.signs(words, [w for w in words if ocr.plausible(w)])]
 
         self.assertEqual(kept("p", "<", "0.05"), ["<"])
@@ -658,6 +660,17 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(kept("Home", ">", "Charts"), [])
         self.assertEqual(kept("Home", "|", "Shop"), [])
         self.assertEqual(kept("-", "Menu"), [])
+        number = ocr.Word("12", 99.0, (30, 0, 50, 20), "textreader")
+        for height, words in ((13, 1), (19, 0)):
+            sign = ocr.Word("<", 99.0, (10, 10 - height // 2, 20, 10 - height // 2 + height), "textreader")
+            self.assertEqual(len(ocr.signs([sign, number], [number])), words)
+
+    def test_a_piece_of_a_word_is_not_read_twice(self):
+        from unittest import mock
+        whole, piece, other = (0, 0, 60, 20), (42, 2, 60, 20), (80, 0, 98, 20)
+        rows = [("a=5", 0.97, whole, whole, False), ("5", 0.99, piece, piece, False), ("5", 0.99, other, other, False)]
+        with mock.patch.object(ocr, "tr_words", return_value=rows):
+            self.assertEqual(sorted(w.text for w in ocr.read_tr(None)), ["5", "a=5"])
 
     def test_snap_word_widens_narrow_boxes_and_stops_at_a_divider(self):
         img = canvas((255, 255, 255), (60, 200))

@@ -598,7 +598,11 @@ def signs(found, kept):
         before = [k for k in line if 0 <= x0 - k.box[2] <= 1.5 * (k.box[3] - k.box[1])]
         after = [k for k in line if 0 <= k.box[0] - x1 <= 1.5 * (k.box[3] - k.box[1])]
         before = max(before, key=lambda k: k.box[2]).text if before else ""
-        after = min(after, key=lambda k: k.box[0]).text if after else ""
+        after = min(after, key=lambda k: k.box[0]) if after else None
+        # The chevron of a pager ("‹ 12 ›") is about as tall as its number, a "<" two thirds.
+        if after and w.text in "<>" and y1 - y0 > 0.92 * (after.box[3] - after.box[1]):
+            continue
+        after = after.text if after else ""
         number = re.match(r"[-+.$€£(]*\d", after)
         if (before and after if w.text in DASHES
                 else number and re.search(r"\d\W*$", before) if w.text == "|" else number):
@@ -711,5 +715,8 @@ def read_tr(source):
     found = [Word(text, 100.0 * score, tight, "textreader", snapped=True, light=light)
              for text, score, _, tight, light in tr_words(source) if tight is not None]
     kept = keep_best([w for w in found if len(w.text) > 2 or w.conf >= 75])
+    # A piece of a word read once more ("a=5" and its "5") would double a digit.
+    kept = [w for w in kept if not any(len(w.text) < len(k.text) and w.text in k.text and inside(w.box, k.box)
+                                       for k in kept)]
     symbols = [w for w in found if w.text in SYMBOL_WORDS | {"/"} and w.conf >= 90]
     return kept + [w for w in symbols if between_words(w, kept, sides=1)] + signs(found, kept)
