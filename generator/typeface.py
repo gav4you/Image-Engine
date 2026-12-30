@@ -51,6 +51,8 @@ SHIFT_Y = 0.5      # px; at 1/4 px (Chrome snaps text to whole pixels vertically
 MIN_SAMPLES = 1    # samples a character needs before its outline is replaced
 MIN_MASS = 1.0     # and their weight, in 12px-sample units (size/12 squared)
 MIN_OWN = 0.5      # and in a line's own lettering, where nothing else is averaged in
+OWN_DIGIT = 16     # px; text size from which a line has digits of its own
+SHORTER = 0.85     # and there, how much of the letter's height it must have
 PIXEL = 0.5        # px; blur of a drawn glyph: the pixel grid, and reading between pixels
 SHARPEN = 3        # rounds of undoing it
 LEVELS = (0.5, 0.4, 0.3)   # coverage traced as the outline: the first that gives a sound letter
@@ -68,10 +70,11 @@ MIN_IOU = 0.35     # overlap a traced glyph needs with the IESans glyph laid on 
 MIN_NEAR = 0.85    # share of the IESans glyph that must have the traced glyph's ink near it
 DIGITS = "0123456789"
 ALNUM = DIGITS + string.ascii_letters
-# Letters that differ only in height, or hardly at all, count as one.
-KIND = {c: pair[0] for pair in ("Cc", "O0o", "Ss", "Vv", "Ww", "Xx", "Zz", "Uu", "Pp", "Kk", "I1il", "Jj") for c in pair}
+# Letters that differ only in height, or hardly at all, count as one. A digit never
+# counts as a letter: a "0" read as "O" must show.
+KIND = {c: pair[0] for pair in ("Cc", "Oo", "Ss", "Vv", "Ww", "Xx", "Zz", "Uu", "Pp", "Kk", "Iil", "Jj") for c in pair}
 FIGURE = 24        # cells; height of a letter that is compared with others
-LARGE = 30         # px; letters of this size have gaps between them
+WHOLE = 28         # px; letters of this size have gaps between them
 CLEARLY = 0.8      # a letter is another one when that is nearer than this share of the way to its own
 TWINS = 2          # letters like it that may be the same misreading
 ALIKE = 0.08       # and then the other letter must be this near, or it is only a rare typeface
@@ -995,10 +998,10 @@ def figure(sample, maps):
     """A drawn letter alone, FIGURE cells high in the middle of a square, or None.
 
     In a heading the page's place for a letter can be half a letter off, so a
-    letter of LARGE px is taken whole, where its ink ends. Smaller ones often
+    letter of WHOLE px is taken whole, where its ink ends. Smaller ones often
     touch, and are cut at their places.
     """
-    alpha, large = maps[sample.colour][0], sample.size >= LARGE
+    alpha, large = maps[sample.colour][0], sample.size >= WHOLE
     aside = 0.7 * sample.size if large else 2
     ys = np.arange(int(sample.baseline - 1.15 * sample.size), int(sample.baseline + 0.45 * sample.size) + 1)
     xs = np.arange(int(sample.lo - aside), int(sample.hi + aside) + 1)
@@ -1096,7 +1099,7 @@ def misread(samples, maps):
         near[i] = -2
         same = names == names[i]
         nearest = [np.argsort(-np.where(which, near, -2))[:16] for which in (same, ~same)]
-        own, other = (n[near[n] > -2] for n in nearest)
+        own, other = (n[(near[n] > -2) & which[n]] for n, which in zip(nearest, (same, ~same)))
         like, far = apart(every[i], every[own]), apart(every[i], every[other]).min()
         speak = own[like * CLEARLY <= far]
         if not len(speak) or (len(speak) <= TWINS and speak.max() < page and far < ALIKE
@@ -1163,11 +1166,16 @@ def rebuild(browser, html, source, plate, fitted=None, texts=()):
         s.doubtful = i in doubtful
     names, moves, report["own_letters"] = {}, {}, {}
     for line, by_weight in lines.items():
+        traced_here = {}
         for weight, group in by_weight.items():
             own, gaps, starts = own_letters(group, maps, faces[weight], outlines[weight], drift[weight])
             moves.update({(line, word): x for word, x in starts.items()})
-            if own or gaps:
-                family = names.setdefault(line, f"L{len(names) + 1}")
+            traced_here[weight] = group, own, gaps
+        # All weights of the line or none: a browser draws a weight that a
+        # family lacks in one that it has.
+        if any(own or gaps for _, own, gaps in traced_here.values()):
+            family = names[line] = f"L{len(names) + 1}"
+            for weight, (group, own, gaps) in traced_here.items():
                 page = Face(weight, fonts[weight]) if weight in fonts else faces[weight]
                 fonts[family, weight] = build_font(page, own, {s.char for s in group}, gaps)
                 report["own_letters"][f"{family} {weight}"] = "".join(sorted(own))
@@ -1216,6 +1224,11 @@ def alone(t, samples, maps, face, drift):
     return None
 
 
+def height(contours):
+    ys = np.concatenate([p[:, 1] for p in contours])
+    return float(ys.max() - ys.min())
+
+
 def own_letters(samples, maps, face, shared, drift):
     """One line's own lettering: ({character: contours}, {pair: font units closer or wider}, {word: px}).
 
@@ -1227,13 +1240,17 @@ def own_letters(samples, maps, face, shared, drift):
     copies = [replace(s) for s in samples]
     own = {}
     for t in templates([c for c in copies if not c.doubtful], maps, {face.weight: face}):
-        if t.mass < MIN_OWN or (t.singles and t.char in DIGITS):
+        # The flag of a small "1" can get lost, and then it is an "l".
+        if t.mass < MIN_OWN or (t.char in DIGITS and (t.singles or t.size < OWN_DIGIT)):
             continue
         if t.singles:
             contours = alone(t, [c for c in copies if c.char == t.char and not c.doubtful], maps, face, drift)
         else:
             contours = outline(t, face, drift)
-        if contours:
+        # A small letter can lose a faint part, and a "y" without its tail is a "v".
+        usual = shared.get(t.char)
+        usual = height(usual) if usual else np.subtract(*face.box(t.char)[3::-2])
+        if contours and height(contours) >= SHORTER * usual:
             own[t.char] = contours
     k = [s.size / face.upem for s in samples]
     off, ends = [], []

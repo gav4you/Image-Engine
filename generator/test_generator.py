@@ -1847,6 +1847,58 @@ class RebuildTests(unittest.TestCase):
                 # A right letter may be doubted too, such as the one that the wrong one looks like.
                 self.assertLessEqual(len(found), 3, (number, wrong))
 
+    def line_of_text(self, shown, said, size=18, weights=None):
+        """Samples of a line drawn in IESans as `shown` and read as `said`, and its ink."""
+        from PIL import Image, ImageDraw, ImageFont
+        import io
+        picture, nodes, pen = Image.new("L", (1000, 60), 0), [], 20.0
+        for a, b, weight in zip(shown, said, weights or [400] * len(shown)):
+            font = ImageFont.truetype(io.BytesIO(typeface.Face(weight).ttf), size)
+            ImageDraw.Draw(picture).text((pen, 40), a, font=font, fill=255, anchor="ls")
+            if not nodes or nodes[-1]["weight"] != weight:
+                nodes.append(dict(size=size, line=[20, 20, size], weight=weight, color=[0, 0, 0], baseline=40, chars=[]))
+            nodes[-1]["chars"].append([b, pen, pen + font.getlength(a)])
+            pen += font.getlength(a)
+
+        class Browser:
+            def fresh(self): pass                       # noqa: E704
+            def load(self, html): pass                  # noqa: E704
+            def evaluate(self, js): return nodes        # noqa: E704
+        return Browser(), 255 - np.asarray(picture)[..., None].repeat(3, axis=2)
+
+    def test_a_digit_read_as_a_letter_is_not_traced(self):
+        shown = "Oslo 2019 Il lot 1160 Ohio 10 mg"
+        for at, char in ((6, "O"), (6, "o"), (7, "I"), (7, "l")):
+            said = shown[:at] + char + shown[at + 1:]
+            browser, ink = self.line_of_text(shown, said)
+            maps = {(0, 0, 0): typeface.alpha_map(np.float32(ink), np.full_like(ink, 255, np.float32), (0, 0, 0))}
+            found = typeface.misread(typeface.positions(browser), maps)
+            self.assertIn(len(shown[:at].replace(" ", "")), found, said)
+
+    def test_other_letters_do_not_vouch_for_a_misread_one(self):
+        """With few letters of its kind on the page, the list of the nearest runs out of them."""
+        for at, char in ((5, "n"), (8, "c")):
+            shown = "born here"
+            browser, ink = self.line_of_text(shown, shown[:at] + char + shown[at + 1:])
+            maps = {(0, 0, 0): typeface.alpha_map(np.float32(ink), np.full_like(ink, 255, np.float32), (0, 0, 0))}
+            self.assertIn(at - 1, typeface.misread(typeface.positions(browser), maps), char)
+
+    def test_all_weights_of_a_line_get_a_font_or_none(self):
+        """A browser draws a weight that the line's family lacks in one that it has."""
+        shown, said = "Total:  ", "Total: x"           # nothing to trace the "x" from
+        browser, ink = self.line_of_text(shown, said, weights=[700] * 6 + [400] * 2)
+        text = emit.Text(runs=[(said, (0, 0, 0))], x=20.0, baseline=40.0, weight=700, size=18.0, ascent=20.0)
+        fonts, report = typeface.rebuild(browser, "", ink, np.full_like(ink, 255), texts=[text])
+        self.assertEqual({k[1] for k in fonts if isinstance(k, tuple)}, {400, 700})
+
+    def test_a_small_line_keeps_the_digits_of_the_page(self):
+        shown = "A1 proof 86.8 volume 750 ml"
+        for size, digits in ((12, False), (20, True)):
+            browser, ink = self.line_of_text(shown, shown, size)
+            text = emit.Text(runs=[(shown, (0, 0, 0))], x=20.0, baseline=40.0, weight=400, size=float(size), ascent=20.0)
+            own = typeface.rebuild(browser, "", ink, np.full_like(ink, 255), texts=[text])[1]["own_letters"]
+            self.assertEqual(any(c.isdigit() for c in "".join(own.values())), digits, (size, own))
+
 
 def _browser_ready():
     if shutil.which("tesseract") is None:
