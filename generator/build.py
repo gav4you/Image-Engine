@@ -118,9 +118,12 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         if grown != list(raster_boxes):
             raster_boxes = segment.merge_boxes(grown, gap=0, owner=owner)
             roots = segment.drop_inside_rasters(roots, raster_boxes)
-        raster_boxes = segment.take_in_photos(plate, roots, raster_boxes)
-        boxes_only = segment.correct_edges(plate, roots, raster_boxes, lambda: browser.render(
-            emit.document(bg_css, roots, [], [], weights=[400], size=size)))
+        def draw():
+            return browser.render(emit.document(bg_css, roots, [], [], weights=[400], size=size))
+        boxes_only, raster_boxes = segment.correct_edges(plate, roots, raster_boxes, draw)
+        taken = segment.take_in_photos(plate, roots, raster_boxes)
+        if taken != raster_boxes:
+            boxes_only, raster_boxes = segment.correct_edges(plate, roots, taken, draw)
         rasters = [emit.Raster(b, Image.fromarray(segment.lift(plate, b, roots, boxes_only))) for b in raster_boxes]
         shown = browser.render(emit.document(bg_css, roots, rasters, [], weights=[400], size=size))
         extra = segment.touch_ups(plate, shown, roots, glyphs)

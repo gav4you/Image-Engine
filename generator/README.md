@@ -150,15 +150,16 @@ drawing it in the same headless Chrome that scores the page.
    gradients and jump to the frame edge past avatars. Containers nest by
    containment, and a button with an icon half becomes the button with the
    half on top. A photo across the top of a card hides the card there. If it is
-   as wide as the card and lies right on top of it, the card begins at the
-   photo's top (`take_in_photos`).
+   as wide as the card, within 6px on each side, and lies right on top of it,
+   the card begins at the photo's top and the photo is cut to it
+   (`take_in_photos`).
 
    Last, the page is drawn with boxes only and the pixels beside each side of a
    box are compared with the plate (`correct_edges`). An edge in a picture can be
    softer than one in CSS, or have a faint line that is not the same on every
    side. A side may move by up to 2px and take up to two lines of 1px, a border
-   and an inset shadow, where that is clearly better and hardly any pixel gets
-   worse. The page is drawn again, and changes that did not help are undone.
+   and an inset shadow, where that is clearly better and no more than a tenth of
+   the side gets worse. The page is drawn again, and changes that did not help are undone.
 5. **Find images.** The containers are rendered and the residual against
    the plate marks pictorial regions. Inside containers only textured residue
    counts. Outside them a large soft area that no fill comes close to, such
@@ -175,7 +176,8 @@ drawing it in the same headless Chrome that scores the page.
    plate, with the boxes that lie on top of it taken out, so a button on a
    photo is not there twice. An icon lies the other way round: its crop also
    holds the colour of its button. It becomes clear where it shows just what
-   lies beneath it (`lift`), so the button's own colour is seen, and can be changed.
+   lies beneath it (`lift`), so the button's own colour is seen, and can be
+   changed. A photo with a plain margin is left as it is.
    The page is then drawn with boxes and images and compared with the plate
    once more. A thin line that runs along a card, the edge of a photo beside
    one or a line that a box covers is still missing there. Each such place

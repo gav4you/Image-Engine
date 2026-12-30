@@ -129,6 +129,8 @@ def sides_beside(source, glyphs, step=3, least=2, beyond=8, gap=15, even=16):
         if turn:
             f = f.transpose(1, 0, 2)
         d = f[:, 1:] - f[:, :-1]
+        if not d.size:
+            continue
         d = np.take_along_axis(d, np.abs(d).argmax(axis=2)[..., None], axis=2)[..., 0]
         here = zone[:, 1:] | zone[:, :-1]
         for sign in (1, -1):
@@ -2131,7 +2133,8 @@ def take_in_photos(plate, roots, raster_boxes, off=6, least=24):
 
     A photo across the top of a card hides the card there, so only the rest of it
     is found, without round corners at its top. A photo as wide as the card, right
-    on top of it, belongs to it.
+    on top of it, belongs to it. A shadow measured beside the lower part is
+    measured again beside the whole card.
     """
     out = list(raster_boxes)
 
@@ -2145,7 +2148,7 @@ def take_in_photos(plate, roots, raster_boxes, off=6, least=24):
         if x0 <= frame[0] + 1 and x1 >= frame[2] - 1:
             return                          # a strip across the page, such as a footer
         for i, r in enumerate(out):
-            if abs(r[0] - x0) > off or abs(r[2] - x1) > off or abs(r[3] - y0) > off or r[3] - r[1] < least:
+            if abs(r[0] - x0) > off or abs(r[2] - x1) > off or not -2 <= r[3] - y0 <= off or r[3] - r[1] < least:
                 continue
             quarter = (x1 - x0) // 4
             rows = plate[max(0, r[1] - 3):r[1] + off + 3, x0 + quarter:x1 - quarter].astype(np.int16)
@@ -2158,7 +2161,20 @@ def take_in_photos(plate, roots, raster_boxes, off=6, least=24):
             free = [np.abs(plate[top + 1, x].astype(np.int16) - above).max() <= 12 for x in (x0 + 1, x1 - 2)]
             c.box = (x0, top, x1, y1)
             c.radius = tuple(k if f else 0 for k, f in zip(low, free)) + tuple(c.radius[2:])
-            out[i] = (x0, top, x1, max(r[3], y0))
+            left, right = (c.sides.get(s, (0,))[0] for s in ("left", "right"))
+            for kept in (c.sides, c.inset):
+                kept.pop("top", None)
+            out[i] = (x0 + left, top, x1 - right, max(r[3], y0))
+            if c.shadow:
+                others = np.zeros(plate.shape[:2], bool)
+                for a, b, d, e in [k.box for k in (c.parent.children if c.parent else roots) if k is not c] + out[:i] + out[i + 1:]:
+                    if min(d, x1) <= max(a, x0) or min(e, y1) <= max(b, top):       # not in the card itself
+                        others[max(0, b):e, max(0, a):d] = True
+                ground = c.parent.fill if c.parent else None
+                flat = ground is not None and ground.kind == "solid"
+                around = ground.color if flat else ring_colour(plate, c.box, others)
+                c.shadow = None
+                fit_shadow(plate, c, others, above if around is None else around, None, flat)
             return
 
     for r in roots:
@@ -2306,9 +2322,12 @@ def correct_edges(plate, roots, rasters, render, least=12, reach=4, line=2, bett
     inside it. The best of these is taken where it is clearly better and hardly
     any pixel gets worse. `render` gives the page with boxes only. It is asked
     again for the page with all changes, and those that did not help are taken
-    back. Returns the last page.
+    back. Returns the last page and the picture boxes, cut where the side of the
+    box that holds them moved in.
     """
     shown = render()
+    held = [holder(roots, box) for box in rasters]
+    held = [(c, c.box if c else None) for c in held]
     h, w = plate.shape[:2]
     pad = ((reach, reach), (reach, reach))
     top = seen_there(roots, plate.shape, rasters)
@@ -2338,7 +2357,8 @@ def correct_edges(plate, roots, rasters, render, least=12, reach=4, line=2, bett
                 continue
             width = (c.sides.get(side) or c.border or (0,))[0]
             best = before, 0, ()
-            for move in range(-2, 3):
+            fading = c.shadow is not None and fades([np.median(p, axis=0) for p in rows[reach:]])
+            for move in range(-2, 1 if fading else 3):          # a shadow is no part of the box
                 right = np.where(ds < move, (who == -3) & (ds < 0), (who == -3) | (picture > 0) & (ds < 0))
                 moved = page[np.clip(np.arange(2 * reach) - move, 0, 2 * reach - 1)]
                 for n in range(3 if width <= 1 else 1):
@@ -2361,7 +2381,7 @@ def correct_edges(plate, roots, rasters, render, least=12, reach=4, line=2, bett
             if len(lines) > 1:
                 c.inset[side] = tuple(float(v) for v in lines[1])
     if not changes:
-        return shown
+        return shown, list(rasters)
     shown = render()
     top = seen_there(roots, plate.shape, rasters)
     still = np.where(top == -3, 0, edge_error(plate.astype(np.float32), shown.astype(np.float32)))
@@ -2378,7 +2398,12 @@ def correct_edges(plate, roots, rasters, render, least=12, reach=4, line=2, bett
             kept.pop(SIDES[k], None)
             if old is not None:
                 kept[SIDES[k]] = old
-    return render() if undone else shown
+    boxes = []
+    for box, (c, old) in zip(rasters, held):
+        if c and c.box != old and any(a > 1 for a in (c.box[0] - box[0], c.box[1] - box[1], box[2] - c.box[2], box[3] - c.box[3])):
+            box = max(box[0], c.box[0]), max(box[1], c.box[1]), min(box[2], c.box[2]), min(box[3], c.box[3])
+        boxes.append(box)
+    return render() if undone else shown, boxes
 
 
 def tight(mask, x=0, y=0, long=64, full=0.3):
@@ -2463,14 +2488,18 @@ def as_line(picture, thick=4, short=12, tol=10, share=0.9, gap=2):
     return f"linear-gradient({'to right' if h > w else 'to bottom'}, {stops})"
 
 
+def holder(roots, box):
+    """The smallest box that holds a picture, or None. The picture may stick out by one pixel, as in emit.inner."""
+    holds = [c for c in painted(roots) if c.box[0] - 1 <= box[0] and c.box[1] - 1 <= box[1]
+             and box[2] <= c.box[2] + 1 and box[3] <= c.box[3] + 1]
+    return min(holds, key=lambda c: c.area) if holds else None
+
+
 def lying_over(roots, box):
     """The boxes that are painted over a picture in box and cover less than all of it."""
     # In the order in which they are painted, with the box that holds the picture.
-    order = list(painted(roots))
-    # It may stick out of that box by one pixel, as in emit.inner.
-    holds = [i for i, c in enumerate(order) if c.box[0] - 1 <= box[0] and c.box[1] - 1 <= box[1]
-             and box[2] <= c.box[2] + 1 and box[3] <= c.box[3] + 1]
-    start = min(holds, key=lambda i: order[i].area) + 1 if holds else 0
+    order, under = list(painted(roots)), holder(roots, box)
+    start = next(i for i, c in enumerate(order) if c is under) + 1 if under else 0
     size = (box[2] - box[0]) * (box[3] - box[1])
     for c in order[start:]:
         w = min(box[2], c.box[2]) - max(box[0], c.box[0])
@@ -2497,6 +2526,9 @@ def lift(plate, box, roots, beneath, same=12, share=0.15, loose=3):
     # On a pale button even a slight stain would need all of it, so that is off by `loose`.
     least = (np.maximum(np.abs(off) - loose, 0) / np.maximum(np.where(off > 0, 255 - under, under), 1)).max(axis=2)
     alpha = np.ceil(255 * np.minimum(least / np.percentile(least[far > same], 90), 1))
+    deep = cv2.erode((far > same).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    if (deep & (alpha < 200)).sum() > 0.4 * (far > same).sum():
+        return picture                  # a photo with a margin: it has no colour of its own
     colour = under + off * (255 / np.maximum(alpha, 1))[..., None]
     return np.dstack([np.clip(np.rint(colour), 0, 255), alpha]).astype(np.uint8)
 

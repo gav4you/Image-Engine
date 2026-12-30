@@ -597,8 +597,10 @@ class BoxTests(unittest.TestCase):
             for x0, y0, x1, y1 in hides:                # something the engine doesn't expect
                 shown[y0:y1, x0:x1] = page
             return shown
-        shown = segment.correct_edges(img, list(boxes), list(rasters), render)
+        roots = [c for c in boxes if c.parent is None]
+        shown, rasters = segment.correct_edges(img, roots, list(rasters), render)
         self.assertTrue(np.array_equal(shown, render()))
+        return rasters
 
     def test_a_soft_edge_is_a_line_of_its_own_colour(self):
         img = canvas((250, 250, 250))
@@ -625,6 +627,25 @@ class BoxTests(unittest.TestCase):
         side.box = (0, 0, 248, 864)
         self.correct(img, side, rasters=[(200, 100, 1536, 500)])
         self.assertEqual((side.box, side.sides, side.inset), ((0, 0, 246, 864), {}, {}))
+
+    def test_a_picture_stays_in_its_box_when_a_side_moves_in(self):
+        img = canvas((250, 250, 250))
+        img[200:500, 302:700] = 90
+        img[200:300, 302:500] = 20                      # a photo from the side on
+        card = segment.Container((300, 200, 700, 500), segment.Fill("solid", (90, 90, 90)))
+        rasters = self.correct(img, card, rasters=[(300, 200, 500, 300), (800, 200, 900, 300)])
+        self.assertEqual(card.box, (302, 200, 700, 500))
+        self.assertEqual(rasters, [(302, 200, 500, 300), (800, 200, 900, 300)])
+
+    def test_a_shadow_does_not_make_its_box_wider(self):
+        img = canvas((250, 250, 250))
+        for d in range(8, 0, -1):
+            img[200 - d:260 + d, 300 - d:500 + d] = 160 + 11 * d
+        img[200:260, 300:500] = 255
+        card = segment.Container((300, 200, 500, 260), segment.Fill("solid", (255, 255, 255)),
+                                 shadow=segment.Shadow(0, 0, 4, (0, 0, 0), 0.1))
+        self.correct(img, card)
+        self.assertEqual(card.box, (300, 200, 500, 260))
 
     def test_an_edge_that_is_right_or_uneven_stays(self):
         img = canvas((250, 250, 250))
@@ -673,6 +694,40 @@ class BoxTests(unittest.TestCase):
             card.box, card.radius = (445, 739, 590, 825), (12,) * 4    # its own top is there: no part of a card
             segment.take_in_photos(img, [section], [(440, 662, 593, 739)])
             self.assertEqual(card.box, (445, 739, 590, 825))
+
+    def test_a_card_with_a_photo_keeps_its_borders_and_measures_its_shadow_again(self):
+        img = canvas((250, 250, 250), size=(1024, 1536))
+        far = np.ones(img.shape[:2], np.float32)
+        far[300:600, 400:700] = 0                        # the whole card, photo included
+        far = cv2.distanceTransform(far.astype(np.uint8), cv2.DIST_L2, 5)
+        img = np.repeat(np.where(far > 0, 250 - 40 * np.exp(-far / 6), 255)[..., None], 3, axis=2).astype(np.uint8)
+        img[300:450, 400:700] = np.random.default_rng(0).integers(0, 120, (150, 300, 3))
+        img[450:600, [400, 699]] = 200
+        wrong = segment.Shadow(0, 0, 40, (200, 0, 0), 0.8)
+        card = segment.Container((400, 450, 700, 600), segment.Fill("solid", (255, 255, 255)), shadow=wrong,
+                                 sides={"left": (1, (200,) * 3), "right": (1, (200,) * 3), "top": (1, (9,) * 3)})
+        self.assertEqual(segment.take_in_photos(img, [card], [(398, 298, 702, 450)]), [(401, 300, 699, 450)])
+        self.assertEqual((card.box, set(card.sides)), ((400, 300, 700, 600), {"left", "right"}))
+        self.assertIsNotNone(card.shadow)
+        self.assertLess(max(card.shadow.blur / 100, card.shadow.alpha), 0.35)
+
+    def test_a_photo_apart_from_a_card_is_not_taken_in(self):
+        img = canvas((250, 250, 250))
+        img[300:600, 400:700] = 90
+        img[446:450, 400:700] = 250
+        card = segment.Container((400, 450, 700, 600), segment.Fill("solid", (90, 90, 90)))
+        segment.take_in_photos(img, [card], [(400, 300, 700, 446)])
+        self.assertEqual(card.box, (400, 450, 700, 600))
+
+    def test_a_picture_of_one_row_has_no_sides(self):
+        for shape in ((1, 9), (9, 1), (1, 1)):
+            self.assertFalse(segment.sides_beside(np.zeros(shape + (3,), np.uint8), np.ones(shape, bool)).any())
+
+    def test_a_photo_with_a_margin_is_not_lifted(self):
+        img = canvas((255, 255, 255))
+        photo = np.random.default_rng(0).integers(60, 230, (20, 30, 3)).astype(np.uint8)
+        img[130:250, 120:260] = cv2.resize(photo, (140, 120), interpolation=cv2.INTER_CUBIC)
+        self.assertEqual(segment.lift(img, (100, 110, 280, 270), [], canvas((255, 255, 255))).shape[2], 3)
 
     def test_small_tiles_badges_and_rings_are_boxes(self):
         big = canvas((255, 255, 255), size=(3456, 6144))
@@ -1421,6 +1476,15 @@ class GlyphMaskTests(unittest.TestCase):
             mask = ocr.measure(ocr.Word("lll", 90.0, (100, 104, 123, 118), "test"), img)
             self.assertFalse(mask[:, 124:].any())
             self.assertTrue(mask[104:118, 100:103].all() and mask[104:118, 120:123].all())
+
+    def test_ink_that_runs_on_past_a_word_is_the_side_of_a_box(self):
+        img = canvas((250, 250, 250))
+        img[104:118, 100:103] = (40, 60, 200)            # "l", joined to the side of a field
+        img[110:112, 100:125] = (40, 60, 200)
+        img[60:160, 124:126] = (40, 60, 200)
+        mask, (x0, y0) = ocr.glyph_pixels(img, (100, 104, 123, 118), (250, 250, 250))
+        self.assertTrue(mask[104 - y0:118 - y0, 100 - x0].all())
+        self.assertFalse(mask[:, 124 - x0:].any())
 
     def test_glyph_mask_takes_whole_glyphs_the_box_holds(self):
         img = canvas((255, 255, 255), (40, 80))
