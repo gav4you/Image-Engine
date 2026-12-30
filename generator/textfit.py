@@ -250,7 +250,7 @@ def trusted(word):
     text-reader leaves icons out or is unsure of them. The synthesis test then
     only costs real words: "Program" inside a ring, "AM" in light grey,
     "(5 Active)" cut at the space, "+12%" with a small raised "+". A lone
-    character is still tested.
+    character is still tested, also behind a sign: "−7" was a sure "-1".
     """
     if word.variant == "voted":         # three recognisers agree on it (again.py)
         return True
@@ -262,7 +262,7 @@ def trusted(word):
     # `ocr.signs` lets these through only beside a number or between words.
     if word.text == "©" or ocr.SIGN.fullmatch(word.text) and word.text not in ocr.DASHES:
         return True
-    return len(word.text) >= 2
+    return len(word.text.lstrip("+-−–±")) >= 2
 
 
 def verify_words(browser, metrics, source, words, strong=0.45, weak=0.15):

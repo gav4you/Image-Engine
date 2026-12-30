@@ -666,8 +666,7 @@ def marks(found, kept):
         x0, y0, x1, y1 = w.box
         gaps = sorted((x0 - before.box[2], after.box[0] - x1))
         tall = min(k.box[3] - k.box[1] for k in (before, after))
-        top, foot = max(before.box[1], after.box[1]), min(before.box[3], after.box[3])
-        if gaps[1] > 2 * gaps[0] + 3 or not top <= (y0 + y1) / 2 <= foot:
+        if gaps[1] > 2 * gaps[0] + 3:
             continue
         wide, high = x1 - x0, y1 - y0
         if (max(wide, high) <= 0.6 * tall and abs(wide - high) <= max(1, 0.3 * tall) if w.text in "•·"

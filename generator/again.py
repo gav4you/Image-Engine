@@ -46,6 +46,26 @@ def bounds(mask):
     return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
 
 
+def whole(source, box, own, far, inner, colour):
+    """Whether an area is all of its badge and `inner` is all that stands on it.
+
+    Lettering that reaches a small badge's edge cuts its fill apart, and what
+    is left of "3.14" is a badge with "14". So no more of the same colour may
+    lie beyond the area, and nothing else within its outline.
+    """
+    x0, y0, x1, y1 = box
+    gap = max(4, (y1 - y0) // 3)
+    a, b = max(0, x0 - gap), max(0, y0 - gap)
+    around = np.abs(source[b:y1 + gap, a:x1 + gap].astype(np.int16) - colour).max(axis=2) <= 6
+    around[max(0, y0 - 2 - b):y1 + 2 - b, max(0, x0 - 2 - a):x1 + 2 - a] = False
+    if around.sum() > 2:
+        return False
+    hull = np.zeros(own.shape, np.uint8)
+    cv2.fillConvexPoly(hull, cv2.convexHull(cv2.findNonZero(own.astype(np.uint8))), 1)
+    hull = cv2.erode(hull, np.ones((3, 3), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    return not (far & (hull > 0) & ~inner).any()
+
+
 def badge_inks(source, labels, areas):
     """[(ink box, its pixels, fill colour)] of the small filled shapes that hold something in their middle."""
     out = []
@@ -74,6 +94,10 @@ def badge_inks(source, labels, areas):
         a0, b0, a1, b1 = bounds(ink)
         if (b1 - b0 < max(5, 0.25 * bh) or a1 - a0 > 4 * (b1 - b0)
                 or abs((b0 + b1) - bh) > 0.3 * bh + 2 or abs((a0 + a1) - bw) > 0.3 * bw + 3):
+            continue
+        own = np.zeros((bh, bw), bool)
+        own[ys - y0, xs - x0] = True
+        if not whole(source, (x0, y0, x1, y1), own, far > 0, ink, colour):
             continue
         near = cv2.dilate(ink.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
         clean = np.where(near[..., None], crop, colour).astype(np.uint8)
@@ -190,6 +214,13 @@ def missed_words(source, words, engine):
         if i < len(badges):
             # A ring or a dot reads as "0" and a bar as "1"; in type both are taller than wide.
             if not NUMBER.fullmatch(text) or text == "0" and y1 - y0 < 1.15 * (x1 - x0):
+                continue
+            # A dot, a point or a minus that nobody read: each character is one piece of ink.
+            pieces = (np.abs(pixels.astype(np.int16) - ground).max(axis=2) > 24).astype(np.uint8)
+            if (cv2.connectedComponents(pieces, connectivity=8)[0] - 1 > len(text)
+                    or x1 - x0 > 1.2 * len(text) * (y1 - y0)
+                    # In smaller type a comma melts into the digits beside it: "1,2" was a sure "12".
+                    or y1 - y0 < 8 and len(text.rstrip("+")) > 1):
                 continue
         else:
             if len(text) < 4 or not text.strip(".,:;!?").isalpha():

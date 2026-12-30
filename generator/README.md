@@ -81,7 +81,8 @@ drawing it in the same headless Chrome that scores the page.
    `again.py` finds such places from the picture's flat colours, cuts each
    out and gives it to the three recognisers that text-reader consists of,
    twice each. A number counts when five of the six readings agree, three of
-   them are at least 95% sure and no other is over 60% sure. A stray word of
+   them are at least 95% sure and no other is over 60% sure. Nothing may
+   lie in the badge that the reading leaves out, such as a point. A stray word of
    four letters or more on a flat ground is read the same way. The same six
    readings turn a short number down that text-reader took from an arrow, a
    ring of people or Hebrew letters. With `--reader tesseract`, Tesseract runs on
@@ -887,13 +888,15 @@ Faults that change what the page says:
 - **Some small text is still a picture**: a single letter in a badge or an
   avatar (Gentelella's "G"), because an icon there looks the same to the
   recognisers, and "CO" in resume-index's narrow address line. Of 3,000
-  numbers drawn in badges in ten typefaces at 9 to 15 px, 2,940 were read
-  right, 60 stayed a picture and none was read wrong. Blurred and saved as
-  JPEG they nearly all stay a picture.
+  whole numbers drawn in badges in ten typefaces at 9 to 15 px, 2,679 were
+  read right, 321 stayed a picture and none was read wrong. Blurred and saved
+  as JPEG they nearly all stay a picture. So does a number of two digits or
+  more under 8 px tall, one that reaches its badge's edge, and one with
+  a dot, a point or a comma beside it: an earlier version read "3.14" as "14"
+  and "1,2" as "12" in about 1 of 200 such badges.
 - **An icon that shows characters can count as text.** Of 4,910 icons from
-  Bootstrap Icons and Font Awesome drawn in badges, five did, all of which
-  show what was read: a calendar's "19" twice, a file's "01", and the eBay
-  and Hips logos.
+  Bootstrap Icons and Font Awesome drawn in badges, two did, and both
+  show what was read: the eBay and Hips logos.
 - **Hebrew is not read.** Hebrew names stay in the picture. Where text-reader
   takes such letters for numbers ("77"), they are turned down.
 
