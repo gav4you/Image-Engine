@@ -104,6 +104,17 @@ drawing it in the same headless Chrome that scores the page.
    a comma's tail below the box goes too, and one that is mostly outside,
    such as an unread period or a neighbour's edge, stays. "&" and "+" read
    between two words of the same height on one line are kept as words.
+
+   The underline of a link and the line through an old price (`rules.py`)
+   lie in the word's box too. They made the word look taller, got into its
+   traced letters and then went out of the picture with it. So an even line
+   of one colour, 5% to 16% of the word's height thick, that spans at least
+   80% of the width under a word or 97% through it, is taken off before
+   anything else measures the letters. It must end where its words end: a
+   border or a chart's line runs on and stays. An underlined word is then
+   read once more, without its line. A struck word is not, because where the
+   line crosses the letters the cleaned picture is worse: "8" came out as "0"
+   more often.
 2. **Verify words** (`textfit.py`). Each word is drawn with canvas
    `fillText` and correlated with the design's own glyph coverage. Many
    icons read as text ("B" from a notes icon, "afl]" from a bar chart) fail
@@ -215,7 +226,7 @@ drawing it in the same headless Chrome that scores the page.
    across, 1/4px down), and samples that still disagree by 2.5 times the
    median are dropped. The blur that the pixels add is partly undone, so the
    thin bar of a serif "e" is not lost. Each average is traced at half
-   coverage; one that fails the checks below is tried again unsharpened, and
+   coverage, or where that breaks a hairline, at 0.4, 0.3 or 0.22; one that fails the checks below is tried again unsharpened, and
    against an IESans glyph up to a fifth smaller or larger. The IESans
    glyph is first laid on the average where it overlaps best, up to 0.14em
    away: a letter drawn once keeps the picture's offset from the page's
@@ -273,7 +284,21 @@ drawing it in the same headless Chrome that scores the page.
    the design's letters go into the line's font as kerning, and each word
    starts where its first letter does. Ligatures are off, because they would
    undo both.
-   A letter that is less than 85% as high here as the face's is not used, since
+
+   For that the letters must first be found (`place`). The page spaces a
+   word evenly, and in a serif typeface a letter can stand several pixels
+   from there, on its neighbour. So all letters of a word are laid on its ink
+   at once, each up to 0.45em from the page's place and up to a third
+   narrower or a half wider, and the arrangement wins that leaves the least
+   ink unexplained. Uneven gaps cost a little. Two letters part in the
+   blank column between them, where there is one. Capitals that go on smaller
+   after a word's first letter ("Seven Paths" in small capitals) are measured,
+   and where every word of a line does it, its font holds each capital in both
+   sizes. The text stays "SEVEN", and the font picks the smaller one after a
+   letter. Words of another colour in a line, like code in a sentence, have
+   letters of their own.
+   A letter that is less than 85% as high here as the face's, by the measure of
+   the line's other letters, is not used, since
    small print can lose a faint part ("y" without its tail is a "v"). Lines
    under 16px keep the face's digits, because the flag of a 12px "1" got lost.
    On two drawn pages with text of 10 to 14px in four typefaces, text-reader
@@ -283,7 +308,10 @@ drawing it in the same headless Chrome that scores the page.
    inside its innermost container, so the DOM nests like the design. Text
    paints above images and boxes. Each word is a span at its own offset;
    the spaces stay in the text, so a line still selects and copies as one
-   line.
+   line. An underlined word is a `<u>` and a struck one an `<s>`, with the
+   line at the design's height, thickness and colour. CSS can't place a
+   `line-through`, so inside the `<s>` an underline is moved up through the
+   word.
 
 Fonts are Lato 2.015 subsets renamed **IESans**, because Lato has a Reserved
 Font Name under the OFL. `fonts/build_fonts.py` rebuilds them from the system
@@ -880,7 +908,10 @@ Faults that change what the page says:
   print came out as "79". That is text-reader's reading.
 - **A minus with a space before its number is lost** ("− 40" gives "40"),
   because text-reader does not return it. It is still seen in the picture.
-- **A crossed-out price loses most of its line**, so it can look current.
+- **A crossed-out number can be misread, and its line missed.** Of 760 drawn
+  words with a line under or through them, 725 kept it, none got the wrong
+  kind, and 738 were read right (716 before). A small "8" under a strike can
+  come out as "0": "$842.66" was read as "$042.66".
 - **A doubtful sign is not live text.** Under 75% sure for "<" and ">", or 90%
   for the others, it stays in the picture, and copied text lacks it. On a dark
   background that happens more often.
@@ -897,8 +928,7 @@ Faults that change what the page says:
 - **A few badges can still give a wrong number**, where text-reader itself
   misses them. With letters set 0.5 to 1.5 px closer than normal, a point or
   a minus can melt into its digit: 16 of 900 such badges, "-4" as "4" among
-  them, and none at normal spacing. An underline or a strike through a number
-  was lost in 6 of 300. Cyrillic letters shaped like digits, such as "З" and
+  them, and none at normal spacing. Cyrillic letters shaped like digits, such as "З" and
   "б", were read as "3" and "6" in 40 of 300.
 - **An icon that shows characters can count as text.** Of 4,910 icons from
   Bootstrap Icons and Font Awesome drawn in badges, two did, and both
@@ -919,8 +949,8 @@ Faults of lettering:
 - **A doubted letter can stand out.** It is drawn in IESans where the line has
   no other of its kind: the "F" of a serif "FURY", the "Q" of "ACQUIRE", the
   "g" of a 92px "Page".
-- **Small capitals are drawn wrong.** A larger first capital ("Seven", "One",
-  "Eternity.") comes out as small as the others or cut.
+- **Small capitals need a whole line of them.** In a line where one word
+  has them and another doesn't, all capitals are one size.
 - **A comma is lost** between two words of one line on a bourbon-shop page.
 - **A line in a typeface of its own can keep another's letters.** One short
   line that differs only a little is not split off, because unevenly set
@@ -1086,6 +1116,7 @@ Set aside:
 | `again.py` | second look with text-reader's three recognisers: numbers in badges, stray words, icons read as numbers |
 | `segment.py` | plate, components, fills, shapes, snapping, growth, shadows, image regions and their growth under cards |
 | `textfit.py` | canvas metrics, word verification, analytic text fit, bold and regular parts of a line, render refinement, per-word moves |
+| `rules.py` | lines under and through words: found, taken off the picture, drawn again as `<u>` and `<s>` |
 | `typeface.py` | the design's lettering rebuilt as fonts: character widths, glyph samples, registration, tracing, glyph checks |
 | `emit.py` | nested absolutely positioned HTML with embedded fonts and images, per-word placement |
 | `render.py` | headless Chrome under the capture contract |

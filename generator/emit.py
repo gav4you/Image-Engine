@@ -53,6 +53,8 @@ class Text:
     nudges: list = field(default_factory=list)   # per word (dx, dy, scale), see textfit.nudge_words
     weights: list = field(default_factory=list)  # per word, where a line mixes them
     em_ascent: float = 0.0        # the font's layout ascent per px of size
+    families: list = field(default_factory=list) # per word, where a line mixes typefaces
+    rules: list = field(default_factory=list)    # per word, the line under or through it, see rules.Rule
     family: str = ""              # a font of its own, for the letters that IESans's faces don't show well
 
     @property
@@ -219,6 +221,20 @@ def word_places(t):
     return out
 
 
+def ruled_html(rule, text, space, baseline):
+    """(the word with its line, what follows it). A line that runs on takes in the space.
+
+    CSS can't say where `line-through` goes, so a struck word's line is an underline raised into the letters.
+    """
+    if rule.joined:
+        text, space = text + space, ""
+    style = f"text-decoration:underline {rule.bottom - rule.top}px {rgb(rule.color)};" \
+            f"text-underline-offset:{rule.top - baseline}px"
+    if rule.kind == "s":
+        style += ";text-decoration-skip-ink:none"
+    return f'<{rule.kind} style="{style}">{text}</{rule.kind}>', space
+
+
 def words_html(t, style, depth):
     """A line whose words each sit at their own measured place.
 
@@ -233,7 +249,7 @@ def words_html(t, style, depth):
     em_ascent = t.em_ascent or t.ascent / max(t.size, 1e-6)
     parts = []
     for i, (w, (dx, letter, size, dy), c) in enumerate(zip(t.words, word_places(t), colours)):
-        st = [f"left:{px(dx)}"]
+        st, down = [f"left:{px(dx)}"], dy
         if abs(size - t.size) >= 0.005:
             # Chrome rounds the ascent of line-height: normal; keep the baseline.
             st.append(f"font-size:{px(size)}")
@@ -244,10 +260,14 @@ def words_html(t, style, depth):
             st.append(f"letter-spacing:{px(letter)}")
         if t.weights and t.weights[i] != t.weight:
             st.append(f"font-weight:{t.weights[i]}")
+        if t.families and t.families[i] != t.family:
+            st.append(f"font-family:{t.families[i] and t.families[i] + ','}IESans,sans-serif")
         if c != base:
             st.append(f"color:{rgb(c)}")
-        parts.append(f'<span class="w" style="{";".join(st)}">{escape(w.text)}'
-                     f'{" " if i < last else ""}</span>')
+        text, space = escape(w.text), " " if i < last else ""
+        if t.rules and t.rules[i]:
+            text, space = ruled_html(t.rules[i], text, space, round(t.baseline) + down)
+        parts.append(f'<span class="w" style="{";".join(st)}">{text}{space}</span>')
     return "  " * depth + f'<{t.tag} class="t" style="{";".join(style)}">{"".join(parts)}</{t.tag}>\n'
 
 

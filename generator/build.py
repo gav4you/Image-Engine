@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import emit  # noqa: E402
 import evaluate  # noqa: E402
 import ocr  # noqa: E402
+import rules  # noqa: E402
 import segment  # noqa: E402
 import textfit  # noqa: E402
 import typeface  # noqa: E402
@@ -71,10 +72,15 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
     browser.resize(size)
     try:
         words = ocr.measured_words(image, reader=reader)
+        design = source
+        # From here on `source` is the picture without the lines under or through words.
+        source, words = rules.take_off(design, words, lambda picture: ocr.measured_words(picture, reader=reader))
         timings["ocr"] = time.time() - t0
         browser.load(textfit.font_page())
         metrics = textfit.Metrics(browser)
         words, dropped = textfit.verify_words(browser, metrics, source, words)
+        if any(w.rule for w in dropped):
+            source = rules.without(design, {id(w.rule): w.rule for w in words if w.rule}.values())
         lines = ocr.group_lines(words)
         glyphs = ocr.glyph_mask(words, source.shape)
         timings["verify"] = time.time() - t0 - sum(timings.values())
@@ -157,15 +163,17 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             lettering["narrow_lines"] = sum(map(bool, narrow))
             lettering["more_typefaces"] = typefaces
             lettering["widths"] = {c: round(v, 3) for c, v in widths.items()}
+        ruled_words = rules.put_back(texts)
         weights = emit.used_weights(texts)
         timings["typeface"] = time.time() - t0 - sum(timings.values())
         html = emit.document(bg_css, roots, rasters, texts, title=page_title, weights=weights,
                              fonts={**fitted, **fonts}, size=size)
+        html = rules.join(browser, html)
         if holdout:
             html = html.replace('<meta name="generator"',
                                 f'<meta name="description" content="{HOLDOUT}">\n'
                                 '<meta name="robots" content="noindex">\n<meta name="generator"', 1)
-        scores, frame = evaluate.evaluate(html, source, browser=browser)
+        scores, frame = evaluate.evaluate(html, design, browser=browser)
         boxes_mae = evaluate.mae(boxes_only, plate)
         timings["evaluate"] = time.time() - t0 - sum(timings.values())
         report = dict(
@@ -176,7 +184,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             photo_boxes_dropped=dropped_boxes, rasters=len(raster_boxes), touch_ups=len(extra),
             touch_up_lines=sum(r.paint is not None for r in extra),
             text_refine_history=[round(v, 3) for v in history],
-            word_nudge_history=[round(v, 3) for v in nudge_history], nudged_words=nudged,
+            word_nudge_history=[round(v, 3) for v in nudge_history], nudged_words=nudged, ruled_words=ruled_words,
             typeface=lettering,
             weights={str(w): sum(t.weight == w for t in texts) for w in weights},
             html_bytes=len(html.encode()),
@@ -192,7 +200,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             Image.fromarray(frame).save(out / "render.png")
             Image.fromarray(plate).save(out / "plate.png")
             Image.fromarray(boxes_only).save(out / "containers.png")
-            diff = np.abs(frame.astype(np.int16) - source.astype(np.int16)).max(axis=2)
+            diff = np.abs(frame.astype(np.int16) - design.astype(np.int16)).max(axis=2)
             Image.fromarray(np.clip(diff * 3, 0, 255).astype(np.uint8)).save(out / "diff.png")
             (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         log(f"{Path(path).name}: mae {scores['mae']:.3f}, raster {scores['raster_coverage']:.1%}, "
