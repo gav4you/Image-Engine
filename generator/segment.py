@@ -689,14 +689,29 @@ def box_shapes(plate, zone=None):
                 calm = min(calm, float((np.abs(line - np.median(line, axis=0)).max(axis=1) <= 14).mean()))
         sharp = float(np.minimum(slope[y0:y1, x0:x1][rim], 12).mean())
         ranked.append((sharp * (0.5 + 0.5 * calm), box, mask, radius))
-    kept, boxes = [], np.zeros((len(ranked), 4), int)
+    kept, sharps, boxes = [], [], np.zeros((len(ranked), 4), int)
     for sharp, box, mask, radius in sorted(ranked, key=lambda s: (-s[0], s[1])):
         close = np.flatnonzero(np.abs(boxes[:len(kept)] - box).max(axis=1) <= 10)
-        if not any(overlap(box, kept[i][0]) >= 0.75 for i in close):
+        if not any(overlap(box, kept[i][0]) >= 0.75 for i in close) and not shadow_rim(sharp, box, sharps, boxes[:len(kept)]):
             boxes[len(kept)] = box
             kept.append((box, mask, radius))
+            sharps.append(sharp)
     boxes = boxes[:len(kept)]
     return [k for k in kept if not joined(plate, k[0], boxes)]
+
+
+def shadow_rim(sharp, box, sharps, boxes, reach=24, least=40, faint=6.0):
+    """Whether a faint outline is only the outer end of the shadow of a card found within it.
+
+    Such a shadow ends well below its card, so the two are not near-copies. A
+    real second box around the first, such as the card around a photo, has an
+    edge about as sharp.
+    """
+    if sharp > faint or not len(boxes) or min(box[2] - box[0], box[3] - box[1]) < least:
+        return False
+    beyond = (boxes - box) * (1, 1, -1, -1)
+    within = (beyond.min(axis=1) >= 0) & (beyond.max(axis=1) <= reach)
+    return any(sharp <= 0.72 * sharps[i] and overlap(box, boxes[i]) >= 0.7 for i in np.flatnonzero(within))
 
 
 def joined(plate, box, boxes, tol=2, gap=3):
@@ -962,6 +977,41 @@ def sharp_line(plate, c, side, strong=40, widest=4):
     return keep[0], len(keep), tuple(float(v) for v in np.mean([lines[d] for d in keep], axis=0))
 
 
+def round_line(plate, c, reach=4):
+    """The (width, colour) of a line around a very round box, such as a ring, or None.
+
+    No side of it is straight, so a row of pixels beside the box crosses the
+    line instead of following it. Here it is measured across, all the way
+    round. The line's whole strength counts: one that lies between two rows of
+    pixels is as strong as both together.
+    """
+    x0, y0, x1, y1 = c.box
+    h, w = plate.shape[:2]
+    if x0 < reach or y0 < reach or x1 > w - reach or y1 > h - reach:
+        return None
+    r = max(0.5, float(np.median(c.radius)))
+    turns = np.linspace(0, 2 * np.pi, max(32, int(4 * r)), endpoint=False)
+    nx, ny = np.cos(turns), np.sin(turns)
+    px = np.where(nx < 0, x0 + r, x1 - r) + nx * r - 0.5
+    py = np.where(ny < 0, y0 + r, y1 - r) + ny * r - 0.5
+    step = 0.25
+    across = np.arange(-reach - 2, reach - 1 + step, step)          # from the inside out
+    look = cv2.remap(plate.astype(np.float32), (px[:, None] + nx[:, None] * across).astype(np.float32),
+                     (py[:, None] + ny[:, None] * across).astype(np.float32), cv2.INTER_LINEAR)
+    inside, outside = np.median(look[:, :3], axis=1), np.median(look[:, -3:], axis=1)
+    t = np.linspace(0, 1, len(across))[None, :, None]
+    over = look - (inside[:, None] * (1 - t) + outside[:, None] * t)
+    total = np.median(over.sum(axis=1) * step, axis=0)
+    peak = np.percentile(np.abs(over).max(axis=(1, 2)), 90)
+    if peak < 8 or np.abs(total).max() < 0.4 * peak:
+        return None
+    width = max(1, int(round(np.abs(total).max() / peak)))
+    if width > 4:
+        return None
+    ground = (np.median(inside, axis=0) + np.median(outside, axis=0)) / 2
+    return width, tuple(float(v) for v in np.clip(ground + total / width, 0, 255))
+
+
 def add_lines(plate, roots):
     """Lines that run along one side of a box only.
 
@@ -999,6 +1049,9 @@ def add_lines(plate, roots):
                 bar = accent(plate, c.box, side)
                 if bar:
                     c.sides[side] = bar
+        least = min(c.box[2] - c.box[0], c.box[3] - c.box[1])
+        if c.border and c.kind == "box" and not c.sides and least >= 12 and min(c.radius) > 0.4 * least:
+            c.border = round_line(plate, c) or c.border
         if c.border and c.kind == "box":
             for i, side in enumerate(SIDES):
                 line = sharp_line(plate, c, side)
@@ -2059,6 +2112,78 @@ def reach_edges(boxes, containers, shape, reach=7, wrong=None):
     return out
 
 
+def painted(roots):
+    """The containers in the order in which the page paints them."""
+    for c in sorted(roots, key=lambda k: -k.area):
+        yield c
+        yield from painted(c.children)
+
+
+def on_top(roots, shape):
+    """Per pixel the number of the container seen there in painted(roots), -1 for the page."""
+    h, w = shape[:2]
+    top = np.full((h, w), -1, np.int32)
+    for i, c in enumerate(painted(roots)):
+        x0, y0, x1, y1 = c.box
+        X0, Y0, X1, Y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+        mask = round_rect_mask(y1 - y0, x1 - x0, c.radius)[Y0 - y0:Y1 - y0, X0 - x0:X1 - x0]
+        top[Y0:Y1, X0:X1][mask] = i
+    return top
+
+
+def tight(mask, x=0, y=0, long=64, full=0.3):
+    """Boxes around the pixels of a mask; a long thin or slanted shape is cut into several."""
+    ys, xs = np.flatnonzero(mask.any(axis=1)), np.flatnonzero(mask.any(axis=0))
+    if not len(ys):
+        return []
+    y0, y1, x0, x1 = ys[0], ys[-1] + 1, xs[0], xs[-1] + 1
+    part, high, wide = mask[y0:y1, x0:x1], y1 - y0, x1 - x0
+    x, y = int(x + x0), int(y + y0)
+    if max(high, wide) <= long or min(high, wide) <= 8 or part.mean() >= full:
+        return [(x, y, x + int(wide), y + int(high))]
+    if high > wide:
+        return tight(part[:high // 2], x, y, long, full) + tight(part[high // 2:], x, y + high // 2, long, full)
+    return tight(part[:, :wide // 2], x, y, long, full) + tight(part[:, wide // 2:], x + wide // 2, y, long, full)
+
+
+def touch_ups(plate, shown, roots, glyphs=None, weak=12, plain=24, least=360, long=40, most=0.25):
+    """What still looks wrong once boxes and pictures are drawn: [(box, container, picture)].
+
+    `shown` is the page without its text. Pictures stay clear of the outlines
+    of boxes, so a thin line that runs along a card, the edge of a photo beside
+    it or a line that a box covers can be missing. Each such place gets a small
+    picture in the container that is seen there, clear where nothing is wrong.
+    A difference of more than `plain` levels counts, or of `weak` where it is
+    at least `long` pixels long. A box whose colour is off as a whole stays a
+    box: it isn't painted over.
+    """
+    diff = np.abs(plate.astype(np.int16) - shown.astype(np.int16)).max(axis=2)
+    wrong = diff > weak
+    if glyphs is not None:
+        wrong &= ~cv2.dilate(glyphs.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+    top, order = on_top(roots, plate.shape), list(painted(roots))
+    out = []
+    for i in np.unique(top[wrong]):
+        c = order[i] if i >= 0 else None
+        here = wrong & (top == i)
+        near = cv2.morphologyEx(here.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+        lab, _ = ndi.label(near, structure=np.ones((3, 3)))
+        for k, sl in enumerate(ndi.find_objects(lab), start=1):
+            part = (lab[sl] == k) & here[sl]
+            strong = part & (diff[sl] > plain)
+            # A line is seen at half that difference, if it is long.
+            if max(part.shape) < long and (strong.sum() < 6 or diff[sl][strong].sum() < least):
+                continue
+            if c is not None and part.sum() > most * c.area:
+                continue
+            for x0, y0, x1, y1 in tight(part, sl[1].start, sl[0].start):
+                seen = part[y0 - sl[0].start:y1 - sl[0].start, x0 - sl[1].start:x1 - sl[1].start]
+                clear = np.where(seen, 255, 0).astype(np.uint8)
+                picture = np.dstack([plate[y0:y1, x0:x1] * (clear > 0)[..., None], clear])
+                out.append(((x0, y0, x1, y1), c, picture))
+    return out
+
+
 def cut_out(plate, box, roots):
     """The picture in a box, without the boxes that lie on top of it.
 
@@ -2066,13 +2191,7 @@ def cut_out(plate, box, roots):
     it would be there twice, and stay behind when the button moves or changes.
     """
     # In the order in which they are painted, with the box that holds the picture.
-    order = []
-
-    def paint(nodes):
-        for c in sorted(nodes, key=lambda k: -k.area):
-            order.append(c)
-            paint(c.children)
-    paint(roots)
+    order = list(painted(roots))
     # It may stick out of that box by one pixel, as in emit.inner.
     holds = [i for i, c in enumerate(order) if c.box[0] - 1 <= box[0] and c.box[1] - 1 <= box[1]
              and box[2] <= c.box[2] + 1 and box[3] <= c.box[3] + 1]

@@ -23,6 +23,7 @@ class Raster:
     box: tuple
     image: Image.Image
     parent: object = None
+    holder: tuple = None          # (container,) or (None,) where it isn't the innermost one
     _uri: str = None
 
     def data_uri(self):
@@ -74,7 +75,7 @@ def attach(roots, rasters, texts):
         c.rasters, c.texts = [], []
     top_rasters, top_texts = [], []
     for r in rasters:
-        r.parent = inner(sorted(roots, key=lambda c: c.area), r.box)
+        r.parent = r.holder[0] if r.holder else inner(sorted(roots, key=lambda c: c.area), r.box)
         (r.parent.rasters if r.parent else top_rasters).append(r)
     for t in texts:
         t.parent = inner(sorted(roots, key=lambda c: c.area), t.box)

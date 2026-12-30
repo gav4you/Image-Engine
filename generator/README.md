@@ -68,7 +68,8 @@ drawing it in the same headless Chrome that scores the page.
    separator symbols, and each box is widened by 0.18 of its height and
    snapped to the glyphs in it. Over a photograph the usual ink level can
    take in sky or stone, so stricter levels are tried until the ink is as
-   wide as the reader's box. A doubtful reading of one or two characters
+   wide as the reader's box. A line ruled under a heading, and an ornament
+   standing on it, is not the heading's ink and stays in the picture. A doubtful reading of one or two characters
    is an icon and is left out. A sign beside a number belongs to the text
    ("<5", "p < 0.05", "0.5 - 1.5", "8 | 3"), and so does a dash between two
    words. The same marks elsewhere are icons and dividers. With `--reader tesseract`, Tesseract runs on
@@ -111,7 +112,9 @@ drawing it in the same headless Chrome that scores the page.
      are boxes too: a white field on a white page shows only by its thin
      border, and a pale card by a faint step. A row of boxes with closed gaps
      is not one box. The end of a soft shadow can close too: a line is over
-     at once and a shadow fades, which tells a border from it. A frame drawn
+     at once and a shadow fades, which tells a border from it. Where a much
+     fainter outline runs within 24px around a sharp one, it is the end of
+     the card's shadow and is dropped. A frame drawn
      around the whole page is a box, and photos lie in it as on the page.
      Headers and sidebars inside it stop at its line.
 
@@ -122,7 +125,8 @@ drawing it in the same headless Chrome that scores the page.
    the line between the parts stays. Single sides can have borders of their
    own (a line under a header, a coloured bar down a card). A bright line that
    lies between two rows of pixels gets its own width and colour on each side,
-   or it would look heavy on one side and lost on another. A `box-shadow`
+   or it would look heavy on one side and lost on another. No side of a ring
+   is straight, so its line is measured across, all the way round. A `box-shadow`
    is fitted with an erf model against the colour of the page or of the card
    underneath. Headers and sidebars grow along their own colour, follow soft
    gradients and jump to the frame edge past avatars. Containers nest by
@@ -143,6 +147,12 @@ drawing it in the same headless Chrome that scores the page.
    span half the side stop it. Each region is a lossless WebP crop of the
    plate, with the boxes that lie on top of it taken out, so a button on a
    photo is not there twice.
+   The page is then drawn with boxes and images and compared with the plate
+   once more. A thin line that runs along a card, the edge of a photo beside
+   one or a line that a box covers is still missing there. Each such place
+   (`touch_ups`) gets a small image in the box that is seen there, clear where
+   nothing is wrong. A place that takes up more than a quarter of its box is
+   left alone, so a box whose fill is off stays a box.
 6. **Fit text.** Canvas metrics at 100px give size, letter spacing, word
    spacing, pen position and baseline analytically. Size and baseline are
    character-weighted medians over words, so an icon read as "Q" cannot
@@ -320,10 +330,10 @@ references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 
 | Page | Kind | MAE | Raster coverage | Text recall | Matched text area | Text offset | Text colour ΔE00 | DOM text chars |
 |---|---|---|---|---|---|---|---|---|
-| Student `21320(7).webp` | generated | **3.798** | 27.3% | **96.4%** | 98.7% | **0.34 px** | **2.10** | 969 |
-| Teacher `21325(7).webp` | generated | **4.208** | 30.1% | **96.3%** | 98.3% | **1.16 px** | **2.42** | 1216 |
-| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.432** | 31.0% | **95.2%** | 94.8% | **0.87 px** | **1.86** | 897 |
-| Staff `21327(1).webp` | engine test artifact (holdout) | **4.152** | 29.5% | **96.2%** | 96.6% | **0.37 px** | **2.11** | 1330 |
+| Student `21320(7).webp` | generated | **3.519** | 30.3% | **96.4%** | 98.7% | **0.34 px** | **2.10** | 969 |
+| Teacher `21325(7).webp` | generated | **3.905** | 31.3% | **96.8%** | 99.2% | **0.70 px** | **2.25** | 1216 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.156** | 33.2% | **95.2%** | 95.2% | **0.87 px** | **1.87** | 897 |
+| Staff `21327(1).webp` | engine test artifact (holdout) | **3.866** | 32.4% | **96.2%** | 96.6% | **0.37 px** | **2.11** | 1330 |
 | Student v25 | hand-made prototype | 19.535 | 7.3% | 48.0% | 93.7% | 14.12 px | 4.60 | 1081 |
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.1% | 94.4% | 13.44 px | 5.10 | 1284 |
 
@@ -371,13 +381,13 @@ such differences.
 
 The `visual/` optimiser's best CSS refinements of the prototypes score
 15.99 (Student) and 20.14 (Teacher). On the two roles with prototypes, the
-generated pages have 5.1 and 6.2 times lower MAE than the prototypes and
+generated pages have 5.6 and 6.7 times lower MAE than the prototypes and
 2.0 and 3.0 times their text recall. The holdouts score in the same range
 as Student and Teacher. Up to the weight step described below, the method
 was tuned on those two pages only; see the next section for what was
 looked at on the holdouts since.
 
-The cost is raster coverage. About 29% of each generated frame is image,
+The cost is raster coverage. About 32% of each generated frame is image,
 against 7% and 23% for the prototypes. The hero photograph alone is about
 25% of the frame. The rest is course thumbnails, avatars and icons.
 
@@ -416,13 +426,14 @@ not read, or were read and then dropped.
 | Tighter ink boxes over photos, two weights in a line | 4.039 / 92.3% | 4.653 / 95.9% | 3.582 / 96.5% | 4.633 / 91.4% |
 | Narrow faces, typefaces told apart, sharper tracing, new glyph checks | 3.961 / 91.8% | 4.489 / 95.9% | 3.534 / 96.5% | 4.420 / 94.8% |
 | Signs and dashes beside words are text, harder checks on digits | 3.961 / 91.8% | 4.474 / 95.1% | 3.628 / 96.5% | 4.420 / 94.8% |
-| Boxes from edges and outlines instead of a colour split | **3.798** / 96.4% | **4.208** / 96.3% | **3.432** / 95.2% | **4.152** / 96.2% |
+| Boxes from edges and outlines instead of a colour split | 3.798 / 96.4% | 4.208 / 96.3% | 3.432 / 95.2% | 4.152 / 96.2% |
+| Touch-ups beside boxes, rings, cards without their shadow | **3.519** / 96.4% | **3.905** / 96.8% | **3.156** / 95.2% | **3.866** / 96.2% |
 
 Each cell is MAE / text recall. The start row's recall is rescored with the
 in-line "&" counted, which changes it by up to 0.3 points from the table at
 91ed03c. Up to c36c56a MAE fell by 1.39–1.87 per page, 22–34%.
 Text recall was not measured for every step.
-In the last step the mean text offset grew on Teacher (0.68 to 1.16 px) and
+In the step to edges and outlines the mean text offset grew on Teacher (0.68 to 1.16 px) and
 Rabbi (0.49 to 0.87 px) and fell on the other two; the cause was not looked
 for.
 
@@ -483,10 +494,27 @@ thin gold lines, the step did not help by this count: faults a person can see
 rose from 156 to 173, and words right from 1094 to 1097 of 1137. Most of the
 rise is on one page, where thin frame lines drawn too strong or too weak in
 places are counted piece by piece (10 to 30 blemishes) while its mean error
-fell from 4.33 to 3.69. Lost ornament lines and broken rings remain. The
+fell from 4.33 to 3.69. Lost ornament lines and broken rings remained. The
 method was tuned on the practice pages as well, so they are no holdout, and
 Staff was looked at once near the end: a dash read on its search box's outline
 had opened the outline, and the header was lost.
+
+The next step looked at every fault left on those seven pages. Most had one
+cause: images kept 6px clear of every box outline, so whatever ran along a
+box was lost. Touch-ups (step 5) draw it. By the same version of the score:
+
+| Faults a person can see | Before the box step | After it | With touch-ups |
+|---|---|---|---|
+| Seven pages of other websites | 156 | 173 | 70 |
+| 29 practice pages | 310 | 208 | 76 |
+| The four designs | 127 | 105 | 54 |
+
+Pictures right on the practice pages went from 234 to 248 of 255 and boxes
+from 257 to 258 of 297. On the four designs six cards that had included their
+shadow now end where they should. The price is more image: up to 4 points
+of the frame, 5 on `bulma-index`, in up to 150 small pieces.
+Touch-ups hide a wrong border or radius instead of correcting it, so a page
+that looks right can still hold a box with a slightly wrong style.
 
 Teacher's hero photo stopped at y=306, but its soft lower edge runs under
 the row of tiles to y≈363, and the page colour showed there as a white band.
