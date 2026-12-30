@@ -595,6 +595,29 @@ radius instead of correcting it, so a page that looks right can still hold a
 box with a slightly wrong style. Nearly all of the CSS lines lie along the edge
 of a box of the page, so its own border is what should be corrected next.
 
+That was the next step, together with the boxes that were still missing: icon
+images clear where they show their button, sides beside a word kept out of the
+letters, small badges, tiles and rings, cards with a photo on top, and edges
+that are off by a pixel or two (steps 3 to 5). Before is 7aaf626, both built
+in full on 2026-12-30:
+
+| | Before | Now | Before, no touch-ups | Now, no touch-ups |
+|---|---|---|---|---|
+| Boxes right, 29 practice pages | 263 of 300 | **278** | 264 | **280** |
+| Boxes right, the four designs | 104 of 120 | **114** | 106 | **115** |
+| Faults a person can see, practice pages | 58 | 57 | 165 | **153** |
+| Faults a person can see, the four designs | 44 | 43 | 107 | **81** |
+| Faults a person can see, seven other pages | 56 | 58 | 132 | **127** |
+
+So the page is built better, and looks about the same: with touch-ups the
+faults that can be seen hardly move, and on the seven pages there are two more
+(short lines along an edge, on three pages; one page has one less). Words right
+stay the same on every page. The mean error rises slightly, from 0.568 to 0.571,
+from 2.704 to 2.766 and from 1.874 to 1.899, and images cover a little less of
+the page (39.8% to 39.1% on the four designs). Most of the 27 boxes still
+wrong with touch-ups (19) are inside a picture. All these pages were used to
+find and tune the rules, so they are no holdout.
+
 Teacher's hero photo stopped at y=306, but its soft lower edge runs under
 the row of tiles to y≈363, and the page colour showed there as a white band.
 Growing the photo lowered Teacher's MAE by 0.457 and the other pages' by
