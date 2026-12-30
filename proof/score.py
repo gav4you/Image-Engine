@@ -18,6 +18,8 @@ boxes     split       several pieces cover it
           picture     it looks right, but it is no box of its own: it can't be used or restyled
           lost        it is gone, or it looks different
 pictures  damaged     a photo, drawing, icon or emoji looks different
+          patch       it looks right, but an image was laid where the design has none, to cover
+                      a line, border or colour that the page got wrong
 page      blemish     any other patch that looks different, such as a stripe or a gap;
                       several along one box's outline or in one picture are one
 
@@ -46,6 +48,7 @@ SEEN = ((1.0, 10.0, 1), (1.5, 4.0, 250), (4.0, 3.0, 600))
 # piece of a letter has to be missing or too many as well.
 ALIKE, DOUBTFUL, BROKEN = 0.6, 0.71, 0.17
 LINE = 41                         # pixels along which a faint line is followed
+MOVES = ((0, 0), (0, 1), (0, -1), (1, 0), (-1, 0))     # not at all, or a pixel down or right
 SMALLEST = 40                     # pixels in a blemish
 NEAR = 40                         # marks this close in one picture are one blemish
 ON_LINE = 16                      # a mark is on the outline of a box when it stays this close to it
@@ -75,15 +78,15 @@ def visible(a, b, without=None):
         return out
     for still, other in ((a, b), (b, a)):
         always = np.ones_like(out)
-        for down, right in ((0, 0), (0, 1), (0, -1), (1, 0), (-1, 0)):
+        for down, right in MOVES:
             d = still - moved(other, down, right)
             if without is not None:
                 d[without] = 0
-            always &= differing(d) if without is None else differing(d) | thin(d)
+            always &= differing(d)
             if not always.any():
                 break
         out |= always
-    return out
+    return out if without is None else out | thin(a, b, without)
 
 
 def differing(d):
@@ -95,21 +98,29 @@ def differing(d):
     return out
 
 
-def thin(d):
+def thin(a, b, without):
     """Lines a pixel or two wide that are there in one picture only, however faint.
 
     Softening wipes such a line out. Here the colour difference is averaged along it
-    instead, and has to be larger than on both sides of it.
+    instead, and has to be larger than on both sides of it. The other picture must not
+    have that line a pixel further either.
     """
-    out = np.zeros(d.shape[:2], bool)
-    strong = np.sqrt((d ** 2).sum(axis=2)) >= 4
+    def along(d, turn):
+        d[without] = 0
+        e = d.transpose(1, 0, 2) if turn else d
+        return np.sqrt((cv2.blur(e, (LINE, 1), borderType=cv2.BORDER_REPLICATE) ** 2).sum(axis=2))
+
+    out = np.zeros(a.shape[:2], bool)
+    strong = (np.sqrt(((a - b) ** 2).sum(axis=2)) >= 4) & ~without
     for turn in (False, True):
-        e, near = (d.transpose(1, 0, 2), strong.T) if turn else (d, strong)
-        along = cv2.blur(e, (LINE, 1), borderType=cv2.BORDER_REPLICATE)
-        size = np.sqrt((along ** 2).sum(axis=2))
+        size = along(a - b, turn)
         up, down = np.roll(size, 3, axis=0), np.roll(size, -3, axis=0)
-        line = ((size >= 5) & (np.maximum(up, down) < 0.4 * size) & near).astype(np.uint8)
-        _, lab, stats, _ = cv2.connectedComponentsWithStats(line)
+        line = (size >= 5) & (np.maximum(up, down) < 0.4 * size) & (strong.T if turn else strong)
+        if not line.any():
+            continue
+        line &= np.any([np.all([along(still - moved(other, *m), turn) >= 5 for m in MOVES], axis=0)
+                        for still, other in ((a, b), (b, a))], axis=0)
+        _, lab, stats, _ = cv2.connectedComponentsWithStats(line.astype(np.uint8))
         line = np.concatenate([[False], stats[1:, cv2.CC_STAT_WIDTH] >= LINE])[lab]
         out |= line.T if turn else line
     return out
@@ -357,7 +368,8 @@ def gather(blemishes, truth, text):
     """One blemish for several marks that are one mistake; yields (box, pixels).
 
     That is so for marks right on the outline of one box (four corners that are too round),
-    for marks near each other in one picture, and for one line that words cut into pieces.
+    for marks near each other in one picture, and for one line in pieces: cut by words, or with
+    gaps shorter than its longest piece. Lines along two boxes in a row are two.
     Marks further apart in a picture are separate mistakes, however large the picture is.
     """
     outlines = [q["box"] for q in truth["boxes"]]
@@ -370,13 +382,19 @@ def gather(blemishes, truth, text):
         beside = b[2] <= x0 + ON_LINE or b[0] >= x1 - ON_LINE or b[3] <= y0 + ON_LINE or b[1] >= y1 - ON_LINE
         return beside and overlap(b, (x0 - 5, y0 - 5, x1 + 5, y1 + 5)) >= 0.9 * area(b)
 
+    def beside(b):
+        return [k for k, box in enumerate(outlines) if on_outline(b, box)]
+
     def one_line(a, b):
         for i in (0, 1):                       # i: across the line, 1 - i: along it
             if abs(a[i] + a[i + 2] - b[i] - b[i + 2]) <= 6 and max(a[i + 2] - a[i], b[i + 2] - b[i]) <= 20:
                 lo, hi = min(a[3 - i], b[3 - i]), max(a[1 - i], b[1 - i])
                 across = slice(min(a[i], b[i]), max(a[i + 2], b[i + 2]))
                 gap = text[lo:hi, across] if i == 0 else text[across, lo:hi]
-                return hi <= lo or gap.mean() >= 0.5
+                if hi <= lo:
+                    return True
+                longer = max(a[3 - i] - a[1 - i], b[3 - i] - b[1 - i])
+                return (hi - lo <= longer and beside(a) == beside(b)) or gap.mean() >= 0.5
         return False
 
     def one_mistake(a, b):
@@ -394,6 +412,23 @@ def gather(blemishes, truth, text):
         some = [blemishes[i] for i in range(len(marks)) if group[i] == g]
         yield (min(b[0] for b, _ in some), min(b[1] for b, _ in some),
                max(b[2] for b, _ in some), max(b[3] for b, _ in some)), sum(p for _, p in some)
+
+
+def patches(truth, page, faults):
+    """The places where the page shows an image and the design has no picture.
+
+    Those that are counted already, as a word or box left in an image, are left out, and
+    so are the edges of real pictures. Images that touch cover one mistake.
+    """
+    size = truth["size"]
+    known = [q["box"] for q in truth["pictures"]] + [f["box"] for f in faults if f["kind"] in ("picture", "icon", "split", "lost")]
+    ours = np.zeros((size[1], size[0]), bool)
+    for q in page["pictures"]:
+        b = q["box"]
+        if q["kind"] not in ("emoji", "control") and max((overlap(b, whole(k, size, 3)) for k in known), default=0) < 0.5 * area(b):
+            fill(ours, [b], size, 1)
+    _, _, stats, _ = cv2.connectedComponentsWithStats(ours.astype(np.uint8))
+    return [(int(x) + 1, int(y) + 1, int(x + w) - 1, int(y + h) - 1) for x, y, w, h, _ in stats[1:]]
 
 
 def compare(truth, page):
@@ -420,6 +455,7 @@ def compare(truth, page):
         good, extra = boxes(truth, page, differs, faults)
         out["boxes"] = dict(right=good, all=len(truth["boxes"]))
         out["extra_boxes"] = extra
+    out["images"] = len(page["pictures"])
     out["image_share"] = round(float(fill(np.zeros(seen.shape, bool),
                                           [q["box"] for q in page["pictures"]], size).mean()), 4)
 
@@ -449,6 +485,7 @@ def compare(truth, page):
             elif not as_word:
                 good += 1
         out["pictures"] = dict(right=good, all=len(truth["pictures"]))
+        faults += [fault("pictures", "patch", b, seen=False) for b in patches(truth, page, faults)]
 
     # The outline and shadow of a box that is wrong already.
     d = lab_image(truth["frame"]) - lab_image(page["frame"])

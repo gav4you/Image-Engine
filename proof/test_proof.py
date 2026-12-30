@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent / "generator")]
 
@@ -142,10 +143,40 @@ class PlantedFaults(unittest.TestCase):
         behind = PAGE.replace('<p id="head"', line.replace("z-index:-1", "") + '<p id="head"')
         self.assertEqual(len(self.blemishes(behind)), 1)
 
+    def test_a_line_with_gaps_is_one_blemish(self):
+        piece = '<i style="left:870px;top:%dpx;width:2px;height:%dpx;background:#9ca3af"></i>'
+        self.assertEqual(len(self.blemishes(add(piece % (330, 40) + piece % (380, 30) + piece % (470, 100)))), 1)
+        self.assertEqual(len(self.blemishes(add(piece % (330, 40) + piece % (470, 40)))), 2)
+
+    def test_lines_along_two_boxes_in_a_row_are_two_blemishes(self):
+        cards = "".join(f'<div class="card" style="left:{x}px;top:380px;width:180px;height:140px"></div>' for x in (40, 240))
+        lines = "".join(f'<i style="left:{x}px;top:518px;width:140px;height:2px;background:#9ca3af"></i>' for x in (60, 260))
+        got = score.compare(self.look(add(cards)), self.look(add(cards + lines)))["faults"]
+        self.assertEqual([f["kind"] for f in got], ["blemish"] * 2, got)
+
     def test_a_pixel_off_is_not_a_fault(self):
         for name, css in (("card", "left:41px!important"), ("bar", "height:61px!important"),
                           ("photo", "left:481px!important"), ("button", "top:261px!important"), ("icon", "top:361px!important")):
             self.assertEqual(self.faults(style(name, css)), [], name)
+
+    def test_faint_lines_doubled_or_two_pixels_off_are_seen(self):
+        rule = '<i style="left:480px;top:%dpx;width:300px;height:1px;background:#e8e8e8"></i>'
+        white = PAGE.replace("background:#eef1f6", "background:#fff")
+        lines = lambda *ys: self.look(white.replace("</body>", "".join(rule % y for y in ys) + "</body>"))   # noqa: E731
+        for right, wrong in (((500,), (502,)), ((500,), (504,)), ((500,), (498, 502)), ((500,), (500, 502)),
+                             ((500, 504), (500,))):
+            self.assertTrue(score.compare(lines(*right), lines(*wrong))["faults"], (right, wrong))
+        self.assertEqual(score.compare(lines(500), lines(501))["faults"], [])
+
+    def test_a_build_keeps_the_name_of_its_reader(self):
+        import json, tempfile
+        import run
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            run.Image.fromarray(self.truth["frame"]).save(out / "design.png")
+            (out / "index.html").write_text(PAGE, encoding="utf-8")
+            (out / "report.json").write_text(json.dumps(dict(reader="ppocr", score=dict(mae=0))))
+            self.assertEqual(run.one(self.browser, "a", self.truth, out, "tesseract", again=True)["reader"], "ppocr")
 
     def test_another_design_is_noticed(self):
         import pages
@@ -246,6 +277,17 @@ class PlantedFaults(unittest.TestCase):
         self.assertIn("| words | 8 | 20 | 40.0% | 0.0% |", text)
         self.assertIn("NOT COMPLETE", text)
 
+    def test_a_card_drawn_by_its_shadow_is_a_box(self):
+        near = PAGE.replace("background:#eef1f6", "background:#fdfdfe")
+        self.assertEqual([b["box"] for b in self.look(near)["boxes"]], [b["box"] for b in self.truth["boxes"]])
+
+    def test_a_track_under_its_filled_part_is_a_box(self):
+        bar = ('<div style="left:480px;top:480px;width:200px;height:10px;border-radius:5px;background:#d5dbe5"></div>'
+               '<div style="left:480px;top:480px;width:130px;height:10px;border-radius:5px;background:#2563eb"></div>')
+        got = [b["box"] for b in self.look(add(bar))["boxes"]]
+        self.assertTrue(any(score.iou(b, (480, 480, 680, 490)) > 0.95 for b in got), got)
+        self.assertTrue(any(score.iou(b, (480, 480, 610, 490)) > 0.95 for b in got), got)
+
     def test_split_button(self):
         got = self.faults(style("button", "display:none").replace("</body>",
                           '<i style="left:64px;top:260px;width:80px;height:44px;background:#2563eb;border-radius:22px 0 0 22px"></i>'
@@ -270,6 +312,33 @@ class PlantedFaults(unittest.TestCase):
 
     def test_damaged_icon(self):
         self.only(style("icon", "clip-path:inset(0 40% 0 0)"), "pictures", "damaged")
+
+    def test_a_mistake_covered_with_an_image_still_counts(self):
+        from io import BytesIO
+        import base64
+        x0, y0, x1, y1 = 100, 330, 300, 345    # the lower edge of the card, cut from the design
+        cut = BytesIO()
+        Image.fromarray(self.truth["frame"][y0:y1, x0:x1]).save(cut, "PNG")
+        src = "data:image/png;base64," + base64.b64encode(cut.getvalue()).decode()
+        wrong = '<i style="left:120px;top:336px;width:160px;height:4px;background:#dc2626"></i>'
+        self.only(add(wrong), "page", "blemish")
+        got = self.only(add(wrong + f'<img src="{src}" style="left:{x0}px;top:{y0}px">'), "pictures", "patch", seen=False)
+        self.assertEqual(len(got), 1)
+
+    def test_a_page_is_also_judged_without_its_touch_ups(self):
+        import json, tempfile
+        import run
+        cover = ('<i style="left:500px;top:500px;width:200px;height:8px;background:#dc2626"></i>'
+                 '<img src="data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'220\' height=\'20\'>'
+                 '<rect width=\'220\' height=\'20\' fill=\'%23eef1f6\'/></svg>" style="left:490px;top:494px;width:220px;height:20px">')
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            run.Image.fromarray(self.truth["frame"]).save(out / "design.png")
+            (out / "index.html").write_text(add(cover), encoding="utf-8")
+            (out / "report.json").write_text(json.dumps(dict(score=dict(mae=0), touch_up_boxes=[[490, 494, 710, 514]])))
+            got = run.one(self.browser, "a", self.truth, out, "ppocr", again=True)
+        self.assertEqual((sum(f["seen"] for f in got["faults"]), got["seen_without"], got["touch_ups"]), (0, 1, 1))
+        self.assertIn("Without the 1 touch-ups 1 faults", run.summary([got], "t", ["a"]))
 
     def test_missing_emoji(self):
         self.only(PAGE.replace("&#x2705; Done", "<span style='visibility:hidden'>&#x2705;</span> Done"

@@ -23,12 +23,16 @@ word, to the right, and its template held a sliver of the next letter.
 The rebuilt fonts are modified versions of IESans (derived from Lato 2.015)
 under the SIL Open Font License; they keep its copyright notice and licence.
 """
+import functools
 import io
+import string
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
+from fontTools import subset
+from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -46,6 +50,9 @@ SHIFT_X = (1.0, 0.04)   # px, and share of the text size, whichever is more; reg
 SHIFT_Y = 0.5      # px; at 1/4 px (Chrome snaps text to whole pixels vertically)
 MIN_SAMPLES = 1    # samples a character needs before its outline is replaced
 MIN_MASS = 1.0     # and their weight, in 12px-sample units (size/12 squared)
+MIN_OWN = 0.5      # and in a line's own lettering, where nothing else is averaged in
+OWN_DIGIT = 16     # px; text size from which a line has digits of its own
+SHORTER = 0.85     # and there, how much of the letter's height it must have
 PIXEL = 0.5        # px; blur of a drawn glyph: the pixel grid, and reading between pixels
 SHARPEN = 3        # rounds of undoing it
 LEVELS = (0.5, 0.4, 0.3)   # coverage traced as the outline: the first that gives a sound letter
@@ -62,6 +69,15 @@ OPEN = {"4": 0, "g": 1}   # characters whose holes may be open, and how many the
 MIN_IOU = 0.35     # overlap a traced glyph needs with the IESans glyph laid on it
 MIN_NEAR = 0.85    # share of the IESans glyph that must have the traced glyph's ink near it
 DIGITS = "0123456789"
+ALNUM = DIGITS + string.ascii_letters
+# Letters that differ only in height, or hardly at all, count as one. A digit never
+# counts as a letter: a "0" read as "O" must show.
+KIND = {c: pair[0] for pair in ("Cc", "Oo", "Ss", "Vv", "Ww", "Xx", "Zz", "Uu", "Pp", "Kk", "Iil", "Jj") for c in pair}
+FIGURE = 24        # cells; height of a letter that is compared with others
+WHOLE = 28         # px; letters of this size have gaps between them
+CLEARLY = 0.8      # a letter is another one when that is nearer than this share of the way to its own
+TWINS = 2          # letters like it that may be the same misreading
+ALIKE = 0.08       # and then the other letter must be this near, or it is only a rare typeface
 DISAGREE = 0.02    # median registered error above which two or three samples disagree
 UNLIKE = 0.16      # difference of the shared letters above which two groups of lines are in different typefaces
 LONE = 0.25        # and above which one line alone is: its letters may only sit unevenly
@@ -117,6 +133,8 @@ class Sample:
     lo: float           # page x range this character may claim
     hi: float
     line: tuple = ()            # its line: left, top and text size
+    word: int = 0               # its word, counted over the page
+    doubtful: bool = False      # looks like another letter (`misread`)
     shift: tuple = (0.0, 0.0)   # registration, px: picture glyph sits here relative to the template
     error: float = 0.0
 
@@ -139,12 +157,14 @@ class Template:
 
 def positions(browser):
     """Characters of the loaded page's live text with their pen positions."""
-    out = []
+    out, word = [], 0
     for node in browser.evaluate(POSITIONS_JS):
         chars = node["chars"]
         size = node["size"]
+        word += 1
         for i, (ch, left, right) in enumerate(chars):
             if ch.isspace():
+                word += 1
                 continue
             width = max(right - left, 0.2 * size)
             # Claim from halfway to the previous glyph to a little past the
@@ -152,7 +172,7 @@ def positions(browser):
             lo = left - 0.25 * width if i == 0 else (left + chars[i - 1][2]) / 2 - 0.15 * width
             hi = right + (0.25 if i + 1 == len(chars) else 0.15) * width
             out.append(Sample(ch, node["weight"], size, left, node["baseline"],
-                              tuple(node["color"]), lo, hi, tuple(node["line"])))
+                              tuple(node["color"]), lo, hi, tuple(node["line"]), word))
     return out
 
 
@@ -219,9 +239,10 @@ def look(sample, maps, uu, vv, upem, sx=0.0, sy=0.0, alpha_only=False):
     """
     alpha, contrast = maps
     k = sample.size / upem
+    # Read between pixels along a curve: straight steps leave notches in a traced letter.
     x = ((sample.pen + float(sx) - 0.5) + uu * k).astype(np.float32)
     y = ((sample.baseline + float(sy) - 0.5) - vv * k).astype(np.float32)
-    a = cv2.remap(alpha, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    a = cv2.remap(alpha, x, y, cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
     if alpha_only:
         return a
     c = cv2.remap(contrast, x, y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
@@ -468,11 +489,16 @@ def tell_apart(browser, html, source, plate, texts, fitted):
                 renamed[key] = emit.face_weight(weight, 0, kind)
                 fitted[renamed[key]] = data
     for t in texts:
-        own = min({line for _, line in lines}, default=(), key=lambda line: sum(
-            abs(a - b) for a, b in zip(line, (t.x, t.baseline - t.ascent, t.size))))
+        own = line_of(t, {line for _, line in lines})
         t.weights = [renamed.get((w, own), w) for w in t.weights]
         t.weight = renamed.get((t.weight, own), t.weight)
     return fitted, len(set(renamed.values()))
+
+
+def line_of(t, lines):
+    """The one of `lines` (Sample.line) that is the text `t`."""
+    return min(lines, default=(), key=lambda line: sum(
+        abs(a - b) for a, b in zip(line, (t.x, t.baseline - t.ascent, t.size))))
 
 
 def aligned(region, coverage, reach):
@@ -624,13 +650,53 @@ def turned_into(char, mask, region, face, origin):
     return best if scores[best] > overlap(region) + 0.05 else None
 
 
+def thinned(t, mask, up=2):
+    """`mask` made thinner until it holds as much ink as the picture does there.
+
+    A letter with a thin stroke is traced at a lower coverage to keep that
+    stroke, and all its other strokes come out too wide with it: at 0.3 by
+    about 40%, so the "W" of a line looked bold beside its "H". Blur moves ink
+    but doesn't add any, so the sum of the coverage says how much belongs to
+    the letter. Thinning stops before the letter would break up.
+    """
+    if t.plain is None:
+        return mask
+    near = cv2.dilate(mask.astype(np.uint8), np.ones((4 * up + 1, 4 * up + 1), np.uint8)) > 0
+    ink = cv2.resize(t.plain.astype(np.float32), mask.shape[::-1], interpolation=cv2.INTER_LINEAR)
+    want = float(np.clip(ink, 0, 1)[near].sum())
+    whole = np.pad(mask, 1).astype(np.uint8)
+    depth = cv2.distanceTransform(whole, cv2.DIST_L2, 5)
+    shape = pieces(mask)
+    best = mask
+    for d in np.arange(0.5, depth.max(), 0.5):
+        thin = (depth > d).astype(np.uint8)
+        # Strokes too narrow to lose that much stay as they are, joined to the rest.
+        disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * int(d + 1.5) + 1,) * 2)
+        lost = whole & (1 - cv2.dilate(thin, disc))
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(lost, connectivity=8)
+        lost = np.isin(labels, [i for i in range(1, n) if stats[i, 4] >= 4 * up * up]).astype(np.uint8)
+        thin |= cv2.dilate(lost, disc) & whole
+        thin = thin[1:-1, 1:-1] > 0
+        if thin.sum() < want:
+            break
+        if pieces(thin) == shape:
+            best = thin
+    return best
+
+
+def pieces(mask):
+    """How many separate parts and how many holes a glyph has."""
+    return (cv2.connectedComponents(mask.astype(np.uint8), connectivity=8)[0] - 1,
+            cv2.connectedComponents(1 - np.pad(mask, 1).astype(np.uint8), connectivity=4)[0] - 2)
+
+
 def trace(t, region, up=2, eps=0.6, level=LEVELS[0]):
     """Outline of a template at `level` coverage, as font-unit contours (TrueType winding).
 
     Only ink that belongs to the glyph lying on `region` is traced (see
     `glyph_mask`).
     """
-    mask, _ = glyph_mask(t, region, up, level)
+    mask = thinned(t, glyph_mask(t, region, up, level)[0], up)
     contours, hier = cv2.findContours(mask.astype(np.uint8), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
     step = CELL / up
     u0 = t.origin[0] - CELL / 2 + step / 2
@@ -755,8 +821,31 @@ def contour_area(contours):
                for p in contours)
 
 
-def build_font(face, outlines):
-    """IESans with the given outlines (char -> contours), hinting removed, renamed."""
+def kerning(font, left, right):
+    """How much `font` moves the glyph `right` when it follows `left`, in font units."""
+    for lookup in font["GPOS"].table.LookupList.Lookup if "GPOS" in font else ():
+        for sub in lookup.SubTable:
+            sub = getattr(sub, "ExtSubTable", sub)
+            if sub.LookupType != 2 or left not in sub.Coverage.glyphs:
+                continue
+            if sub.Format == 1:
+                records = sub.PairSet[sub.Coverage.glyphs.index(left)].PairValueRecord
+                value = next((r.Value1 for r in records if r.SecondGlyph == right), None)
+                if value is None:
+                    continue
+            else:
+                first, second = sub.ClassDef1.classDefs.get(left, 0), sub.ClassDef2.classDefs.get(right, 0)
+                value = sub.Class1Record[first].Class2Record[second].Value1
+            return getattr(value, "XAdvance", 0) or 0
+    return 0
+
+
+def build_font(face, outlines, only=None, gaps=None):
+    """IESans with the given outlines (char -> contours), hinting removed, renamed.
+
+    With `only`, the font holds just those characters. `gaps` moves the second
+    character of each pair that much further from the first.
+    """
     font = TTFont(io.BytesIO(face.data), recalcTimestamp=False)
     glyf = font["glyf"]
     for char, contours in outlines.items():
@@ -772,6 +861,25 @@ def build_font(face, outlines):
         glyf[name] = g
         g.recalcBounds(glyf)
         font["hmtx"][name] = (font["hmtx"][name][0], g.xMin)
+    if only:
+        only = {c for c in only if ord(c) in face.cmap}
+        options = subset.Options()
+        options.name_IDs = options.name_languages = ["*"]
+        options.notdef_outline = True
+        options.hinting = False
+        cut = subset.Subsetter(options)
+        cut.populate(unicodes=map(ord, only))
+        cut.subset(font)
+    if gaps:
+        # All pairs of these characters, since the new table takes the old one's place.
+        rules = []
+        for a in only:
+            for b in only:
+                value = round(kerning(font, face.cmap[ord(a)], face.cmap[ord(b)]) + gaps.get((a, b), 0))
+                if value:
+                    rules.append(f"pos {face.cmap[ord(a)]} {face.cmap[ord(b)]} {value};")
+        if rules:
+            addOpenTypeFeaturesFromString(font, f"feature kern {{ {' '.join(rules)} }} kern;", tables=["GPOS"])
     return finish(font, face.weight)
 
 
@@ -886,8 +994,128 @@ def fitted_fonts(weights, widths, narrow=()):
     return out
 
 
-def rebuild(browser, html, source, plate, fitted=None):
+def figure(sample, maps):
+    """A drawn letter alone, FIGURE cells high in the middle of a square, or None.
+
+    In a heading the page's place for a letter can be half a letter off, so a
+    letter of WHOLE px is taken whole, where its ink ends. Smaller ones often
+    touch, and are cut at their places.
+    """
+    alpha, large = maps[sample.colour][0], sample.size >= WHOLE
+    aside = 0.7 * sample.size if large else 2
+    ys = np.arange(int(sample.baseline - 1.15 * sample.size), int(sample.baseline + 0.45 * sample.size) + 1)
+    xs = np.arange(int(sample.lo - aside), int(sample.hi + aside) + 1)
+    ys, xs = ys[(ys >= 0) & (ys < alpha.shape[0])], xs[(xs >= 0) & (xs < alpha.shape[1])]
+    if not len(ys) or not len(xs):
+        return None
+    ink = np.clip(alpha[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1], 0, 1).astype(np.float32)
+    ink[ink < 0.15] = 0
+    inside = (xs + 1 > sample.lo) & (xs < sample.hi)
+
+    def pieces_of(ink):
+        n, labels, stats, middles = cv2.connectedComponentsWithStats((ink > 0.3).astype(np.uint8), connectivity=8)
+        stats[0] = 0
+        return labels, stats, middles[:, 0]
+    width, keep = sample.hi - sample.lo, np.zeros(1, bool)
+    if large:
+        labels, stats, _ = pieces_of(ink)
+        mine = np.bincount(labels[:, inside].ravel(), minlength=len(stats)) / np.maximum(stats[:, 4], 1)
+        # What runs off the top or the bottom belongs to the lines above and below.
+        others = (stats[:, 1] == 0) | (stats[:, 1] + stats[:, 3] == len(ys))
+        keep = (mine >= 0.5) & ~others & (stats[:, 2] <= 1.5 * width + 2)
+    if not keep.any():
+        ink[:, ~inside] = 0
+        labels, stats, middles = pieces_of(ink)
+        keep = np.abs(middles + xs[0] - (sample.lo + sample.hi) / 2) < 0.375 * width
+    keep[0] = False
+    # Without specks.
+    keep &= stats[:, 4] >= 0.1 * stats[:, 4].max(initial=1, where=keep if large else stats[:, 4] > 0)
+    if not keep.any():
+        return None
+    return fitted_figure(ink * cv2.dilate(keep[labels].astype(np.uint8), np.ones((3, 3), np.uint8)))
+
+
+def fitted_figure(ink):
+    ys, xs = np.nonzero((ink > 0.3).any(axis=1))[0], np.nonzero((ink > 0.15).any(axis=0))[0]
+    if len(ys) < 4 or not len(xs):
+        return None
+    ink = ink[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1].astype(np.float32)
+    wide = max(1, min(FIGURE, round(ink.shape[1] * FIGURE / ink.shape[0])))
+    out, left = np.zeros((FIGURE, FIGURE), np.float32), (FIGURE - wide) // 2
+    out[:, left:left + wide] = cv2.resize(ink, (wide, FIGURE),
+                                          interpolation=cv2.INTER_AREA if len(ink) > FIGURE else cv2.INTER_LINEAR)
+    return cv2.GaussianBlur(out, (0, 0), 1.0)
+
+
+@functools.lru_cache
+def plain_figures():
+    """IESans's own letters and digits, as (their kinds, their figures)."""
+    kinds, figures = [], []
+    for weight in (400, 700):
+        face = Face(weight)
+        for size in (15, 30):
+            pen = ImageFont.truetype(io.BytesIO(face.ttf), size)
+            for char in ALNUM:
+                img = Image.new("L", (80, 80), 0)
+                ImageDraw.Draw(img).text((15, 15), char, font=pen, fill=255)
+                kinds.append(KIND.get(char, char))
+                figures.append(fitted_figure(np.asarray(img, np.float32) / 255))
+    return np.array(kinds), np.stack(figures)
+
+
+def apart(figure, others):
+    """How different `figure` is from each of `others`, whatever its weight and a cell of place."""
+    powers = figure[None] ** np.linspace(0.6, 1.6, 9, dtype=np.float32)[:, None, None]
+    pick = np.abs(powers.sum((1, 2))[None] - others.sum((1, 2))[:, None]).argmin(axis=1)
+    return np.min([np.abs(others - np.roll(powers, (dy, dx), (1, 2))[pick]).mean((1, 2))
+                   for dy in (-1, 0, 1) for dx in (-1, 0, 1)], axis=0)
+
+
+def misread(samples, maps):
+    """Positions in `samples` of letters whose ink looks more like another letter than like themselves.
+
+    A letter traced from the picture looks right even where the text says
+    another one: read an "e" as "c" and the page's "c" is drawn as an "e", so
+    nobody sees that the text is wrong. So each letter is held against all others
+    on the page and against IESans's. The same misreading often comes twice,
+    and then each speaks for the other, so up to TWINS such witnesses
+    are set aside while the page has as many others of that letter.
+    """
+    at, figures = [], []
+    for i, s in enumerate(samples):
+        if s.char in ALNUM and (f := figure(s, maps)) is not None:
+            at.append(i)
+            figures.append(f)
+    if not at:
+        return set()
+    kinds = np.array([KIND.get(samples[i].char, samples[i].char) for i in at])
+    plain_kinds, plain = plain_figures()
+    every, names = np.concatenate([np.stack(figures), plain]), np.concatenate([kinds, plain_kinds])
+    flat = every.reshape(len(every), -1)
+    flat = flat / np.linalg.norm(flat, axis=1, keepdims=True)
+    page, out = len(at), set()
+    for i in range(page):
+        near = flat @ flat[i]
+        near[i] = -2
+        same = names == names[i]
+        nearest = [np.argsort(-np.where(which, near, -2))[:16] for which in (same, ~same)]
+        own, other = (n[(near[n] > -2) & which[n]] for n, which in zip(nearest, (same, ~same)))
+        like, far = apart(every[i], every[own]), apart(every[i], every[other]).min()
+        speak = own[like * CLEARLY <= far]
+        if not len(speak) or (len(speak) <= TWINS and speak.max() < page and far < ALIKE
+                              and same[:page].sum() - 1 - len(speak) > len(speak)):
+            out.add(at[i])
+    return out
+
+
+def rebuild(browser, html, source, plate, fitted=None, texts=()):
     """Fonts for the page's weights with its lettering traced from the design.
+
+    Lines of one face still differ: an image model draws one a little bolder
+    or wider than the next, and a big heading's letters outweigh all others in
+    the average. So each of `texts` whose letters lie better in a font of its
+    own gets one (`own_letters`), under the key (family, weight); its other
+    letters are the page's.
 
     Returns ({weight: woff2 bytes}, report). Weights with nothing to replace
     are left out, and the page keeps its font for them. `fitted` holds the fonts
@@ -904,10 +1132,15 @@ def rebuild(browser, html, source, plate, fitted=None):
         if s.colour not in maps:
             maps[s.colour] = alpha_map(src, plt, s.colour)
     faces = {w: Face(w, fitted.get(w)) for w in sorted({s.weight for s in samples})}
-    found = templates(samples, maps, faces)
+    doubtful = misread(samples, maps)
+    whole = defaultdict(str)
+    for s in samples:
+        whole[s.word] += s.char
+    told = [f"{samples[i].char} in {whole[samples[i].word]}" for i in sorted(doubtful)]
+    found = templates([s for i, s in enumerate(samples) if i not in doubtful], maps, faces)
     outlines = defaultdict(dict)
     report = {"samples": len(samples), "dropped_samples": sum(t.dropped for t in found),
-              "replaced": {}, "rejected": []}
+              "replaced": {}, "rejected": [], "looks_like_another": told}
     found = [t for t in found if t.samples >= MIN_SAMPLES and t.mass >= MIN_MASS]
     drift = {w: drift_of([t for t in found if t.weight == w], face) for w, face in faces.items()}
     for t in found:
@@ -927,4 +1160,119 @@ def rebuild(browser, html, source, plate, fitted=None):
     for weight, chars in outlines.items():
         fonts[weight] = build_font(faces[weight], chars)
         report["replaced"][str(weight)] = "".join(sorted(chars))
+    lines = defaultdict(lambda: defaultdict(list))
+    for i, s in enumerate(samples if texts else ()):
+        lines[s.line][s.weight].append(s)
+        s.doubtful = i in doubtful
+    names, moves, report["own_letters"] = {}, {}, {}
+    for line, by_weight in lines.items():
+        traced_here = {}
+        for weight, group in by_weight.items():
+            own, gaps, starts = own_letters(group, maps, faces[weight], outlines[weight], drift[weight])
+            moves.update({(line, word): x for word, x in starts.items()})
+            traced_here[weight] = group, own, gaps
+        # All weights of the line or none: a browser draws a weight that a
+        # family lacks in one that it has.
+        if any(own or gaps for _, own, gaps in traced_here.values()):
+            family = names[line] = f"L{len(names) + 1}"
+            for weight, (group, own, gaps) in traced_here.items():
+                page = Face(weight, fonts[weight]) if weight in fonts else faces[weight]
+                fonts[family, weight] = build_font(page, own, {s.char for s in group}, gaps)
+                report["own_letters"][f"{family} {weight}"] = "".join(sorted(own))
+    for t in texts:
+        line = line_of(t, lines)
+        t.family = names.get(line, "")
+        words = sorted({s.word for group in lines.get(line, {}).values() for s in group})
+        if t.spans and len(words) == len(t.words):
+            t.nudges = [(dx + moves.get((line, word), 0.0), dy, k)
+                        for word, (dx, dy, k) in zip(words, t.nudges or [(0.0, 0, 1.0)] * len(words))]
     return fonts, report
+
+
+def alone(t, samples, maps, face, drift):
+    """The contours of the one of a letter's `samples` that most of them match, or None.
+
+    Those that match get the shifts that lay them on it.
+
+    The mean of samples that disagree would be drawn double. Often they are
+    the same shape, only further from their pens than `register` looks. In
+    small capitals, one of them can be the larger letter that starts a word.
+    """
+    uu, vv, _ = grid(face.box(t.char), COARSE)
+    order = sorted(samples, key=lambda s: -s.size)         # as in `templates`
+    for one, lead in zip(t.singles, order):
+        contours = outline(one, face, drift)
+        if not contours:
+            continue
+        shifts = {}
+        want, _ = look(lead, maps[lead.colour], uu, vv, face.upem)
+        for s in order:
+            reach = 2 * max(SHIFT_X[0], SHIFT_X[1] * s.size)
+            tries = []
+            for sx in np.linspace(-reach, reach, 33) if s is not lead else (0.0,):
+                for sy in np.arange(-SHIFT_Y, SHIFT_Y + 1e-6, 0.25):
+                    a, w = look(replace(s, lo=s.lo + sx, hi=s.hi + sx), maps[s.colour], uu, vv, face.upem, sx, sy)
+                    tries.append((float((w * (a - want) ** 2).sum()) / max(float(w.sum()), 1e-6), float(sx)))
+            error, sx = min(tries) if s is not lead else (0.0, 0.0)
+            # Two samples are up to four times as far from each other as from their mean.
+            if error <= 3 * DISAGREE and abs(sx) < reach:
+                shifts[id(s)] = (sx, 0.0)
+        if 2 * len(shifts) > len(order):
+            for s in order:
+                s.shift = shifts.get(id(s), (0.0, 0.0))
+            return contours
+    return None
+
+
+def height(contours):
+    ys = np.concatenate([p[:, 1] for p in contours])
+    return float(ys.max() - ys.min())
+
+
+def own_letters(samples, maps, face, shared, drift):
+    """One line's own lettering: ({character: contours}, {pair: font units closer or wider}, {word: px}).
+
+    `shared` holds the outlines that the face has for all of its lines; a
+    letter that can't be traced here keeps that one. The design's letters don't
+    stand where a font puts them either, so each pair gets the gap it has in
+    this line, and each word starts where its first letter does.
+    """
+    copies = [replace(s) for s in samples]
+    own = {}
+    for t in templates([c for c in copies if not c.doubtful], maps, {face.weight: face}):
+        # The flag of a small "1" can get lost, and then it is an "l".
+        if t.mass < MIN_OWN or (t.char in DIGITS and (t.singles or t.size < OWN_DIGIT)):
+            continue
+        if t.singles:
+            contours = alone(t, [c for c in copies if c.char == t.char and not c.doubtful], maps, face, drift)
+        else:
+            contours = outline(t, face, drift)
+        # A small letter can lose a faint part, and a "y" without its tail is a "v".
+        usual = shared.get(t.char)
+        usual = height(usual) if usual else np.subtract(*face.box(t.char)[3::-2])
+        if contours and height(contours) >= SHORTER * usual:
+            own[t.char] = contours
+    k = [s.size / face.upem for s in samples]
+    off, ends = [], []
+    for s, c, scale in zip(samples, copies, k):
+        points = own.get(s.char) or shared.get(s.char)
+        move = (c if s.char in own else s).shift[0] if points and not s.doubtful else 0.0
+        # At the end of the search the letter hasn't been found, only the ink nearest to it.
+        off.append(move if s.char in own or abs(move) < 0.9 * max(SHIFT_X[0], SHIFT_X[1] * s.size) else 0.0)
+        x0, x1 = ((min(p[:, 0].min() for p in points), max(p[:, 0].max() for p in points)) if points
+                  else (face.box(s.char) or (0, 0, 0, 0))[::2])
+        ends.append((s.pen + x0 * scale, s.pen + x1 * scale))
+    together = [i for i in range(1, len(samples)) if samples[i - 1].word == samples[i].word]
+    for _ in range(3):
+        for i in together:
+            # A narrow letter can find its neighbour's stem instead of its own.
+            lap, was = ends[i - 1][1] + off[i - 1] - ends[i][0] - off[i], ends[i - 1][1] - ends[i][0]
+            if lap > max(was, 0):
+                off[i - 1 if abs(off[i - 1]) > abs(off[i]) else i] = 0.0
+    gaps, starts = defaultdict(list), {}
+    for i, s in enumerate(samples):
+        if i in together:
+            gaps[samples[i - 1].char, s.char].append((off[i] - off[i - 1]) / k[i])
+        else:
+            starts[s.word] = off[i]
+    return own, {pair: float(np.mean(v)) for pair, v in gaps.items() if abs(np.mean(v)) >= 1}, starts
