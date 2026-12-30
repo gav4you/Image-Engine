@@ -436,6 +436,30 @@ def split_line(text, chars):
     return words, separators
 
 
+def off_the_rule(stats, keep, h):
+    """The components in `keep` without a line ruled over or under the letters, and what stands on it.
+
+    The loose box of a large heading reaches down to the ornament below it. As
+    ink of the word, that would be taken out of the picture and never drawn.
+    """
+    rows = lambda i: (stats[i, 1], stats[i, 1] + stats[i, 3])  # noqa: E731
+    letters = [i for i in keep if stats[i, 3] >= 0.35 * h]
+    for i in keep:
+        wide, high = stats[i, 2], stats[i, 3]
+        if not letters or wide < max(24, 8 * high) or high > max(3, 0.08 * h):
+            continue
+        middle = sum(rows(i)) / 2
+        if any(rows(k)[0] <= middle <= rows(k)[1] for k in letters):
+            continue
+        # An underscore has letters beside it, not over it.
+        over = sum(max(0, min(stats[i, 0] + wide, stats[k, 0] + stats[k, 2]) - max(stats[i, 0], stats[k, 0]))
+                   for k in letters)
+        if over < 0.3 * wide:
+            continue
+        keep = [k for k in keep if k in letters or not rows(k)[0] <= middle <= rows(k)[1]]
+    return keep
+
+
 def snap(source, box, others=(), reach=0.0, level=0.3, light=None):
     """Tight ink box of the glyphs a reader placed in a loose line-height box.
 
@@ -492,6 +516,7 @@ def snap(source, box, others=(), reach=0.0, level=0.3, light=None):
         if d > reach or any(gap(cx, o) < d for o in others):
             continue
         keep.append(i)
+    keep = off_the_rule(stats, keep, h)
     if not keep:
         return None
     left = min(stats[i, 0] for i in keep)

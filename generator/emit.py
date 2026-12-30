@@ -23,6 +23,8 @@ class Raster:
     box: tuple
     image: Image.Image
     parent: object = None
+    holder: tuple = None          # (container,) or (None,) where it isn't the innermost one
+    paint: str = None             # a CSS background drawn in place of the image
     _uri: str = None
 
     def data_uri(self):
@@ -75,7 +77,7 @@ def attach(roots, rasters, texts):
         c.rasters, c.texts = [], []
     top_rasters, top_texts = [], []
     for r in rasters:
-        r.parent = inner(sorted(roots, key=lambda c: c.area), r.box)
+        r.parent = r.holder[0] if r.holder else inner(sorted(roots, key=lambda c: c.area), r.box)
         (r.parent.rasters if r.parent else top_rasters).append(r)
     for t in texts:
         t.parent = inner(sorted(roots, key=lambda c: c.area), t.box)
@@ -158,6 +160,9 @@ def container_html(c, depth):
 def raster_html(r, depth):
     ox, oy = origin(r.parent)
     x0, y0, x1, y1 = r.box
+    if r.paint:
+        return ("  " * depth + f'<div class="r" style="left:{px(x0 - ox)};top:{px(y0 - oy)};'
+                f'width:{px(x1 - x0)};height:{px(y1 - y0)};background:{r.paint}"></div>\n')
     return ("  " * depth + f'<img class="r" alt="" src="{r.data_uri()}" style="left:{px(x0 - ox)};'
             f'top:{px(y0 - oy)};width:{px(x1 - x0)};height:{px(y1 - y0)}">\n')
 
@@ -247,8 +252,10 @@ def words_html(t, style, depth):
 
 
 def children_html(rasters, containers, texts, depth):
-    out = [raster_html(r, depth) for r in rasters]
+    out = [raster_html(r, depth) for r in rasters if not r.holder]
     out += [container_html(c, depth) for c in sorted(containers, key=lambda c: -c.area)]
+    # A touch-up is clear wherever a box lies on top, but it covers that box's shadow.
+    out += [raster_html(r, depth) for r in rasters if r.holder]
     out += [text_html(t, depth) for t in sorted(texts, key=lambda t: (t.box[1], t.box[0]))]
     return "".join(out)
 
