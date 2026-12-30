@@ -2031,7 +2031,7 @@ class RuleTests(unittest.TestCase):
 
     def test_feet_and_bars_of_letters_are_no_lines(self):
         for text in ("22", "1222", "2.22", "LEE", "ELLE", "BILL", "SELL", "44", "444", "HEAT", "e-e", "ft", "4ft", "#4"):
-            for size in (12, 14, 18, 24, 28):
+            for size in (12, 13, 14, 16, 18, 24, 28):
                 source, [word] = self.drawn([(30, text, None)], size=size)
                 self.assertIsNone(rules.find(word, source), (text, size))
         # Slabs that touch, and bars of digits in one row, whatever the typeface.
@@ -2097,10 +2097,10 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(rule and rule.kind, "s")
 
     def test_a_hatched_strip_under_a_word_is_no_line(self):
-        source, [word] = self.drawn([(30, "Sale!", None)], size=40)
+        source, [word] = self.drawn([(30, "Sale!", None)], size=41)
         source = source.copy()
         x0, _, x1, y1 = word.ink
-        for r in range(4):
+        for r in range(5):
             columns = np.arange(x0, x1)
             source[y1 + 3 + r, columns[(columns + r) % 5 > 0]] = (30, 60, 200)
         self.assertIsNone(rules.find(word, source))

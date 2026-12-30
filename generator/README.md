@@ -956,12 +956,15 @@ Faults that change what the page says:
   kind, and 738 were read right (716 before). A small "8" under a strike can
   come out as "0": "$842.66" was read as "$042.66".
 - **Short words often lose their line, or stay a picture.** In a test of 13
-  numbers in six typefaces at 13 and 18 px, 133 of 156 underlines and 91 of
-  156 strikes came back; the others are mostly "7", "$1" and "12". Many
-  struck ones that don't can't be read either, so they stay a picture with
-  their line. Of 854 drawn old prices with cents, one was live text without it. One digit alone never gets one. A word with both lines keeps the
-  strike only, and a line under a part of a word goes under all of it or is
-  lost ("$50.00/mo" with the price struck).
+  numbers in six typefaces at 13 and 18 px, 133 of 156 underlines and 91 of 156
+  strikes came back; the others are mostly "7", "$1" and "12". Many struck ones
+  that don't can't be read either, so they stay a picture with their line. Of
+  858 old prices on two drawn pages, 814 became live text with their line, 28
+  stayed a picture, ten were misread but kept the line, and six were live
+  without it: "$656" and five misread ones ("$855" as "55"). One digit alone
+  never gets a line. A word with both lines keeps the strike only, and a line
+  under a part of a word goes under all of it or is lost ("$50.00/mo" with the
+  price struck).
 - **Small capitals beside a word that is all small** ("New T-Shirts and
   Hats") are not recognised, because "AND" there has no larger letter. The
   line's letters are then traced from both sizes and look wrong.
