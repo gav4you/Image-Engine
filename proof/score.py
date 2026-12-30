@@ -114,7 +114,8 @@ def thin(a, b, without):
     strong = (np.sqrt(((a - b) ** 2).sum(axis=2)) >= 4) & ~without
     for turn in (False, True):
         size = along(a - b, turn)
-        up, down = np.roll(size, 3, axis=0), np.roll(size, -3, axis=0)
+        # The least of 2 to 4 pixels away: the same line a bit further must not hide this one.
+        up, down = (np.min([np.roll(size, s * k, axis=0) for k in (2, 3, 4)], axis=0) for s in (1, -1))
         line = (size >= 5) & (np.maximum(up, down) < 0.4 * size) & (strong.T if turn else strong)
         if not line.any():
             continue
@@ -369,7 +370,7 @@ def gather(blemishes, truth, text):
 
     That is so for marks right on the outline of one box (four corners that are too round),
     for marks near each other in one picture, and for one line in pieces: cut by words, or with
-    gaps shorter than its longest piece. Lines along two boxes in a row are two.
+    gaps shorter than its longest piece. Lines along or inside two boxes in a row are two.
     Marks further apart in a picture are separate mistakes, however large the picture is.
     """
     outlines = [q["box"] for q in truth["boxes"]]
@@ -383,7 +384,7 @@ def gather(blemishes, truth, text):
         return beside and overlap(b, (x0 - 5, y0 - 5, x1 + 5, y1 + 5)) >= 0.9 * area(b)
 
     def beside(b):
-        return [k for k, box in enumerate(outlines) if on_outline(b, box)]
+        return [k for k, box in enumerate(outlines) if on_outline(b, box) or overlap(b, box) >= 0.9 * area(b)]
 
     def one_line(a, b):
         for i in (0, 1):                       # i: across the line, 1 - i: along it
@@ -394,6 +395,8 @@ def gather(blemishes, truth, text):
                 if hi <= lo:
                     return True
                 longer = max(a[3 - i] - a[1 - i], b[3 - i] - b[1 - i])
+                if longer < 3 * max(a[i + 2] - a[i], b[i + 2] - b[i]):
+                    return False                   # two spots, not a line
                 return (hi - lo <= longer and beside(a) == beside(b)) or gap.mean() >= 0.5
         return False
 

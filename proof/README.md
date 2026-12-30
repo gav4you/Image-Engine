@@ -105,7 +105,12 @@ with these.
   typefaces, it finds 95%. It doesn't find letters that melt together ("burn" as "bum"), O for 0,
   I for l, or capitals for small letters of the same shape, and now and then it marks a crowded
   letter that is fine. A page that passes can still have a wrong small letter or digit.
-- Small marks along the outline of one box count once, however many there are.
+- Small marks along the outline of one box count once, however many there are. So do lines at one
+  height with short gaps between them and no boxes around them, such as underlines below three tabs.
+- `patch` misses most small images laid over a mistake: those thinner than 5 pixels, those that change
+  fewer than 30, and those in a real picture. The count without touch-ups finds them, but only
+  when the build lists them, so an engine that keeps them to itself looks better than it is.
+- A CSS line laid over a border that is wrong underneath counts as mended in both counts.
 - Where a box is lost, a very faint patch inside it counts as part of the lost box.
 - A thin line through a word (2 pixels) is missed; a thicker one is found.
 - A word that is evenly bolder or thinner than in the design is not a fault yet.
