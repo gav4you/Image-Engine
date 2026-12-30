@@ -70,8 +70,20 @@ drawing it in the same headless Chrome that scores the page.
    take in sky or stone, so stricter levels are tried until the ink is as
    wide as the reader's box. A doubtful reading of one or two characters
    is an icon and is left out. A sign beside a number belongs to the text
-   ("<5", "p < 0.05", "0.5 - 1.5", "8 | 3"), and so does a dash between two
-   words. The same marks elsewhere are icons and dividers. With `--reader tesseract`, Tesseract runs on
+   ("<5", "p < 0.05", "0.5 - 1.5", "8 | 3"), and so does a dash or "="
+   between two words and a long dash after one. A dot or an angle counts
+   where it stands midway between two words at the size it has in type
+   ("Torah • Guidance", "Home › Charts"), and "©" beside a word. The same
+   marks elsewhere are icons, bullets, legends and dividers.
+
+   text-reader's line finders pass over a lone number in a small badge, so
+   `again.py` finds such places from the picture's flat colours, cuts each
+   out and gives it to the three recognisers that text-reader consists of,
+   twice each. A number counts when five of the six readings agree, three of
+   them are at least 95% sure and no other is over 60% sure. A stray word of
+   four letters or more on a flat ground is read the same way. The same six
+   readings turn a short number down that text-reader took from an arrow, a
+   ring of people or Hebrew letters. With `--reader tesseract`, Tesseract runs on
    the picture at 2× scale in grey and in inverted grey, and adaptive-Otsu
    and Sauvola passes add only confident words of four letters or more. With
    `--reader ppocr`, PP-OCRv6 reads the lines instead. Its per-character boxes split each line into
@@ -94,7 +106,7 @@ drawing it in the same headless Chrome that scores the page.
    the check and stay in the picture. A word of two characters or more that
    text-reader is at least 95% sure of is kept even if the check fails,
    because with that reader the check only cost real words ("Program" in a
-   ring, "AM" in light grey). Numbers behind a "+" or "−" are still checked.
+   ring, "AM" in light grey).
 3. **Remove text** (`segment.py`). Verified glyphs are inpainted (Telea),
    leaving the *plate*.
 4. **Find containers.** Boxes come from the plate in two ways. Both are
@@ -817,9 +829,18 @@ Faults that change what the page says:
 - **A doubtful sign is not live text.** Under 75% sure for "<" and ">", or 90%
   for the others, it stays in the picture, and copied text lacks it. On a dark
   background that happens more often.
-- **One number is not live text.** Staff's large "+12%" stays in the
-  picture. Its "+" is far smaller than IESans's, and as live text its digits
-  ran into each other.
+- **Some small text is still a picture**: a single letter in a badge or an
+  avatar (Gentelella's "G"), because an icon there looks the same to the
+  recognisers, and "CO" in resume-index's narrow address line. Of 3,000
+  numbers drawn in badges in ten typefaces at 9 to 15 px, 2,940 were read
+  right, 60 stayed a picture and none was read wrong. Blurred and saved as
+  JPEG they nearly all stay a picture.
+- **An icon that shows characters can count as text.** Of 4,910 icons from
+  Bootstrap Icons and Font Awesome drawn in badges, five did, all of which
+  show what was read: a calendar's "19" twice, a file's "01", and the eBay
+  and Hips logos.
+- **Hebrew is not read.** Hebrew names stay in the picture. Where text-reader
+  takes such letters for numbers ("77"), they are turned down.
 
 Faults of lettering:
 
@@ -998,6 +1019,7 @@ Set aside:
 | `build.py` | pipeline and CLI for one or more designs |
 | `run_all.py` | all references, prototype scores, summary, regression limits |
 | `ocr.py` | text-reader (box snapping), Tesseract passes, PP-OCRv6 reader (separator split, glyph snapping), plausibility filter, glyph measurement, line grouping |
+| `again.py` | second look with text-reader's three recognisers: numbers in badges, stray words, icons read as numbers |
 | `segment.py` | plate, components, fills, shapes, snapping, growth, shadows, image regions and their growth under cards |
 | `textfit.py` | canvas metrics, word verification, analytic text fit, bold and regular parts of a line, render refinement, per-word moves |
 | `typeface.py` | the design's lettering rebuilt as fonts: character widths, glyph samples, registration, tracing, glyph checks |
