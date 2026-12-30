@@ -152,8 +152,9 @@ def container_html(c, depth):
         style.append(f"border:{c.border[0]}px solid {rgb(c.border[1])}")
     for side, (width, color) in c.sides.items():
         style.append(f"border-{side}:{width}px solid {rgb(color)}")
-    if c.shadow:
-        style.append(f"box-shadow:{c.shadow.css()}")
+    shadows = c.shadows()
+    if shadows:
+        style.append(f"box-shadow:{shadows}")
     pad = "  " * depth
     body = children_html(c.rasters, c.children, c.texts, depth + 1)
     return f'{pad}<div class="c" style="{";".join(style)}">\n{body}{pad}</div>\n'
