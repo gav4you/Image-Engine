@@ -37,9 +37,12 @@ other patch of the page may look different. Each fault says whether it can be **
 The rest look right but are built wrong, such as a word that is only part of an image.
 
 Faults don't hide each other: where a box is lost, a blemish inside it still counts, and so
-does a second damaged place in a photo. Several marks along the outline of one box, or in
-one picture, are one blemish. A page whose build crashed counts as all wrong, and a
-summary says which pages are missing.
+does every other damaged place in a photo, however large the photo is. What is clearly one
+mistake is one blemish: marks right on the outline of one box, marks within 40 pixels of each
+other in one picture, or a line that words cut into pieces. An edge may be one pixel off.
+
+A page whose build crashed counts as all wrong. A summary says which pages are missing, and
+which results come from another reader or from an older version of the score.
 
 ## Practice pages and final pages
 
@@ -55,31 +58,33 @@ each has, to be sure that they load.
 A final run needs committed code, and every part of it is noted, also when it is split.
 
 `designs.json` holds a coarse outline of each practice design that the published scores were
-made with. Clocks stand still, chance always falls the same way and charts are drawn again
-when their font is there, so the same page gives the same design; if it doesn't, `run.py`
-warns that scores can't be compared. Fonts and pictures that a template takes from another
+made with, and a checksum of its words and their places. Clocks stand still, chance always falls the same way and charts are drawn again
+when their font is there, so the same page gives the same design (all 29 came out the same in four
+openings); if it doesn't, the summary says that scores can't be compared. Fonts and pictures that a template takes from another
 website are not at a fixed version, so that can happen. After a wanted change:
 `python proof/pages.py --write-designs`.
 
-## Where it stands (1893a4e, 29 December 2026)
+## Where it stands (30 December 2026)
 
-| | Tesseract | PP-OCRv6 |
-|---|---|---|
-| **29 practice pages:** words right, of 1945 | 1472 (75.7%) | 1671 (85.9%) |
-| Boxes right, of 295 | 156 (52.9%) | 173 (58.6%) |
-| Pictures right, of 256 | 234 (91.4%) | 224 (87.5%) |
-| Faults, and how many can be seen | 733, 383 | 533, 364 |
-| Pages without a fault | 0 | 1 |
-| **Four DorShav designs:** words right, of 783 | 662 (84.5%) | 696 (88.9%) |
-| Boxes right, of 120 | 62 (51.7%) | 59 (49.2%) |
-| Faults, and how many can be seen | 257, 164 | 215, 138 |
+"Now" is the generator with the text fix (d577861) and its text-reader. The two columns
+before it are the generator at 005836d, without that fix. The boxes are the same work in all three.
 
-No page crashed. PP-OCRv6 turns many more words into real text, but the page looks only a
-little better for it: about as many words are drawn badly (127 and 139), and more icons are
-read as words (14 and 5).
+| | Before, Tesseract | Before, PP-OCRv6 | Now |
+|---|---|---|---|
+| **29 practice pages:** words right, of 1949 | 1571 (80.6%) | 1771 (90.9%) | 1863 (95.6%) |
+| Boxes right, of 297 | 155 (52.2%) | 175 (58.9%) | 178 (59.9%) |
+| Pictures right, of 255 | 230 (90.2%) | 226 (88.6%) | 231 (90.6%) |
+| Faults, and how many can be seen | 738, 379 | 523, 348 | 432, 310 |
+| Pages without a fault | 0 | 1 | 1 |
+| **Four DorShav designs:** words right, of 783 | 692 (88.4%) | 723 (92.3%) | 760 (97.1%) |
+| Boxes right, of 120 | 62 (51.7%) | 59 (49.2%) | 59 (49.2%) |
+| Faults, and how many can be seen | 245, 151 | 204, 127 | 168, 127 |
 
-Two earlier counts were too high because of mistakes in this score, now mended: labels
-inside charts and hints that the design hides were counted as faults of the page.
+No page crashed. The words are far better; the page as a whole is not much, because two boxes
+in five are still wrong and 194 places are damaged. On the worst practice page 78% of the words are right.
+
+Counts published before this date came from earlier versions of the score and can't be
+compared with these.
 
 ## What this doesn't show
 
@@ -87,10 +92,13 @@ inside charts and hints that the design hides were counted as faults of the page
   colours. The DorShav designs cover some of that, with only four pages.
 - The limits for "looks different" were set by eye by one judge, on practice pages. Of the
   words marked "drawn", about half look damaged at full size and half only uneven.
-- A letter or digit drawn like another one is looked for by its shape (`letters.py`). In
-  trials with 20 single swaps in three typefaces, 12 to 28 pixels high, it finds 95%, and 15
-  of 20 in the worst case, small serif letters. It doesn't find letters that melt together ("burn" as "bum", "Team" as "Tearn"), O for 0, I
-  for l, or capitals for small letters of the same shape. Where letters are crowded it now and then marks one that is fine.
+- A letter or digit drawn like another one is looked for by its shape (`letters.py`), and many
+  are missed when they are small. A reviewer's 28 letter swaps, chosen to be hard, were found 20
+  times at 18 pixels, 16 at 13 and 9 at 11. In an easier set of 20 swaps, 12 to 28 pixels high in three
+  typefaces, it finds 95%. It doesn't find letters that melt together ("burn" as "bum"), O for 0,
+  I for l, or capitals for small letters of the same shape, and now and then it marks a crowded
+  letter that is fine. A page that passes can still have a wrong small letter or digit.
+- Where a box is lost, a very faint patch inside it counts as part of the lost box.
 - A thin line through a word (2 pixels) is missed; a thicker one is found.
 - A word that is evenly bolder or thinner than in the design is not a fault yet.
 - Only the first screen of each page is used, in six sizes from phone to desktop.

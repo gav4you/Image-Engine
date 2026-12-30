@@ -47,10 +47,18 @@ SEEN = ((1.0, 10.0, 1), (1.5, 4.0, 250), (4.0, 3.0, 600))
 ALIKE, DOUBTFUL, BROKEN = 0.6, 0.71, 0.17
 LINE = 41                         # pixels along which a faint line is followed
 SMALLEST = 40                     # pixels in a blemish
+NEAR = 40                         # marks this close in one picture are one blemish
+ON_LINE = 16                      # a mark is on the outline of a box when it stays this close to it
 
 
 def lab_image(rgb):
     return cv2.cvtColor(rgb.astype(np.float32) / 255, cv2.COLOR_RGB2LAB)
+
+
+def moved(picture, down, right):
+    """The picture a pixel further down or to the right; its edge is repeated."""
+    h, w = picture.shape[:2]
+    return cv2.copyMakeBorder(picture, 1, 1, 1, 1, cv2.BORDER_REPLICATE)[1 - down:1 - down + h, 1 - right:1 - right + w]
 
 
 def visible(a, b, without=None):
@@ -58,17 +66,33 @@ def visible(a, b, without=None):
 
     Both are softened a little first, so noise and a slightly other edge don't count.
     A large area counts at a smaller difference than a detail does. Places in `without`
-    are taken as equal, so their difference doesn't run out over their edges.
+    are taken as equal, so their difference doesn't run out over their edges. What is gone
+    when one of the pictures moves by a pixel is not seen: an edge may be a pixel off.
     """
-    d = lab_image(a) - lab_image(b)
-    if without is not None:
-        d[without] = 0
+    a, b = lab_image(a), lab_image(b)
+    out = np.zeros(a.shape[:2], bool)
+    if (a == b).all():
+        return out
+    for still, other in ((a, b), (b, a)):
+        always = np.ones_like(out)
+        for down, right in ((0, 0), (0, 1), (0, -1), (1, 0), (-1, 0)):
+            d = still - moved(other, down, right)
+            if without is not None:
+                d[without] = 0
+            always &= differing(d) if without is None else differing(d) | thin(d)
+            if not always.any():
+                break
+        out |= always
+    return out
+
+
+def differing(d):
     out = np.zeros(d.shape[:2], bool)
     for sigma, least, size in SEEN:
         far = (np.sqrt((cv2.GaussianBlur(d, (0, 0), sigma) ** 2).sum(axis=2)) >= least).astype(np.uint8)
         _, lab, stats, _ = cv2.connectedComponentsWithStats(far)
         out |= np.concatenate([[False], stats[1:, cv2.CC_STAT_AREA] >= size])[lab]
-    return out if without is None else out | thin(d)
+    return out
 
 
 def thin(d):
@@ -329,26 +353,47 @@ def largest(bad, corner, shape):
     return out
 
 
-def gather(blemishes, truth):
-    """One blemish for all that touch the outline of one box, or lie in one picture.
+def gather(blemishes, truth, text):
+    """One blemish for several marks that are one mistake; yields (box, pixels).
 
-    Four corners that are too round, or a line lost on each side of a field, are one mistake.
+    That is so for marks right on the outline of one box (four corners that are too round),
+    for marks near each other in one picture, and for one line that words cut into pieces.
+    Marks further apart in a picture are separate mistakes, however large the picture is.
     """
-    things = [(area(q["box"]), whole(q["box"], truth["size"], 5), edge)
-              for k, edge in (("boxes", True), ("pictures", False)) for q in truth[k]]
-    groups = {}
-    for i, (b, pixels) in enumerate(blemishes):
-        key = ("alone", i)
-        for size, box, edge in sorted(things):
-            x0, y0, x1, y1 = box
-            inner = (x0 + 17, y0 + 17, x1 - 17, y1 - 17)
-            if overlap(b, box) >= 0.9 * area(b) and not (edge and overlap(b, inner) > 0.3 * area(b)):
-                key = box
-                break
-        groups.setdefault(key, []).append((b, pixels))
-    for group in groups.values():
-        yield (min(b[0] for b, _ in group), min(b[1] for b, _ in group),
-               max(b[2] for b, _ in group), max(b[3] for b, _ in group)), sum(p for _, p in group)
+    outlines = [q["box"] for q in truth["boxes"]]
+    pictures = [q["box"] for q in truth["pictures"]]
+    marks = [b for b, _ in blemishes]
+    group = list(range(len(marks)))
+
+    def on_outline(b, box):
+        x0, y0, x1, y1 = box
+        beside = b[2] <= x0 + ON_LINE or b[0] >= x1 - ON_LINE or b[3] <= y0 + ON_LINE or b[1] >= y1 - ON_LINE
+        return beside and overlap(b, (x0 - 5, y0 - 5, x1 + 5, y1 + 5)) >= 0.9 * area(b)
+
+    def one_line(a, b):
+        for i in (0, 1):                       # i: across the line, 1 - i: along it
+            if abs(a[i] + a[i + 2] - b[i] - b[i + 2]) <= 6 and max(a[i + 2] - a[i], b[i + 2] - b[i]) <= 20:
+                lo, hi = min(a[3 - i], b[3 - i]), max(a[1 - i], b[1 - i])
+                across = slice(min(a[i], b[i]), max(a[i + 2], b[i + 2]))
+                gap = text[lo:hi, across] if i == 0 else text[across, lo:hi]
+                return hi <= lo or gap.mean() >= 0.5
+        return False
+
+    def one_mistake(a, b):
+        apart = max(max(a[0], b[0]) - min(a[2], b[2]), max(a[1], b[1]) - min(a[3], b[3]))
+        both = lambda box: min(overlap(m, box) / area(m) for m in (a, b)) >= 0.9     # noqa: E731
+        return ((apart <= NEAR and any(both(p) for p in pictures)) or one_line(a, b)
+                or any(on_outline(a, o) and on_outline(b, o) for o in outlines))
+
+    for i in range(len(marks)):
+        for j in range(i):
+            if group[i] != group[j] and one_mistake(marks[i], marks[j]):
+                old, new = group[i], group[j]
+                group = [new if g == old else g for g in group]
+    for g in dict.fromkeys(group):
+        some = [blemishes[i] for i in range(len(marks)) if group[i] == g]
+        yield (min(b[0] for b, _ in some), min(b[1] for b, _ in some),
+               max(b[2] for b, _ in some), max(b[3] for b, _ in some)), sum(p for _, p in some)
 
 
 def compare(truth, page):
@@ -438,7 +483,7 @@ def compare(truth, page):
         real = int((rest[y:y + h, x:x + w] & (lab[y:y + h, x:x + w] == k)).sum())
         if real >= SMALLEST:
             found_here.append(((x, y, x + w, y + h), real))
-    faults += [fault("page", "blemish", b, f"{pixels} px") for b, pixels in gather(found_here, truth)]
+    faults += [fault("page", "blemish", b, f"{pixels} px") for b, pixels in gather(found_here, truth, text)]
     out["blemishes"] = sum(f["group"] == "page" for f in faults)
     out["visible_share"] = round(float(seen.mean()), 4)
     out["faults"] = faults

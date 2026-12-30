@@ -118,11 +118,49 @@ class PlantedFaults(unittest.TestCase):
                     w["text"] = "12%"              # the code is right, only the drawing isn't
             self.assertIn("digit", [f["kind"] for f in score.compare(self.truth, page)["faults"]], wrong)
 
+    def blemishes(self, html):
+        return [f for f in self.faults(html) if f["group"] == "page"]
+
     def test_marks_round_one_box_are_one_blemish(self):
         corners = "".join(f'<i style="left:{x}px;top:{y}px;width:9px;height:9px;background:#e11d48"></i>'
                           for x in (42, 409) for y in (102, 329))
-        faults = [f for f in self.faults(add(corners)) if f["group"] == "page"]
-        self.assertEqual(len(faults), 1)
+        self.assertEqual(len(self.blemishes(add(corners))), 1)
+
+    def test_a_blot_on_an_outline_is_its_own_blemish(self):
+        blots = "".join(f'<i style="left:{x}px;top:326px;width:40px;height:30px;background:#e11d48"></i>' for x in (60, 330))
+        self.assertEqual(len(self.blemishes(add(blots))), 2)
+
+    def test_far_marks_in_a_background_photo_count_one_by_one(self):
+        behind = PAGE.replace("<body>", f'<body><img src="{PHOTO}" style="left:0;top:0;width:900px;height:600px">')
+        spots = "".join(f'<i style="left:{x}px;top:{y}px;width:30px;height:30px;background:#e11d48"></i>'
+                        for x, y in ((250, 430), (700, 520), (440, 90), (850, 340)))
+        got = score.compare(self.look(behind), self.look(behind.replace("</body>", spots + "</body>")))["faults"]
+        self.assertEqual(len(got), 4, got)     # the photo itself, and three more places in it
+
+    def test_a_line_cut_by_words_is_one_blemish(self):
+        line = '<i style="left:76px;top:110px;width:6px;height:140px;background:#9ca3af;z-index:-1"></i>'
+        behind = PAGE.replace('<p id="head"', line.replace("z-index:-1", "") + '<p id="head"')
+        self.assertEqual(len(self.blemishes(behind)), 1)
+
+    def test_a_pixel_off_is_not_a_fault(self):
+        for name, css in (("card", "left:41px!important"), ("bar", "height:61px!important"),
+                          ("photo", "left:481px!important"), ("button", "top:261px!important"), ("icon", "top:361px!important")):
+            self.assertEqual(self.faults(style(name, css)), [], name)
+
+    def test_another_design_is_noticed(self):
+        import pages
+        here, there = self.truth, self.look(PAGE.replace("12%", "13%"))
+        self.assertTrue(pages.same_design(pages.outline(here), pages.outline(self.look(PAGE))))
+        self.assertFalse(pages.same_design(pages.outline(here), pages.outline(there)))
+        self.assertFalse(pages.same_picture(here["frame"], there["frame"]))
+
+    def test_a_result_of_another_run_is_named(self):
+        import run
+        made = dict(name="a", words=dict(right=8, all=10), faults=[], clean=True, blemishes=0, image_share=0, mae=1)
+        now = dict(made, reader="ppocr", score=run.version())
+        self.assertNotIn("NOT ONE RUN", run.summary([now], "t", ["a"], "ppocr"))
+        for old in (made, dict(now, reader="tesseract"), dict(now, score="other")):
+            self.assertIn("NOT ONE RUN", run.summary([old], "t", ["a"], "ppocr"))
 
     def test_letter_drawn_like_another(self):
         for right, wrong in (("Weekly", "Wookly"), ("Progress", "Progross"), ("Continue", "Continuc"),

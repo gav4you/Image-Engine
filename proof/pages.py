@@ -62,20 +62,28 @@ def reader_version():
                           + (HERE / "pages.json").read_bytes()).hexdigest()[:12]
 
 
-def outline(frame):
-    """The picture as grey tiles of 32 pixels, small enough to keep in designs.json."""
+def outline(found):
+    """The picture as grey tiles of 32 pixels and a checksum of its words and their places."""
+    frame = found["frame"]
     h, w = frame.shape[:2]
     grey = np.pad(frame.mean(axis=2), ((0, -h % 32), (0, -w % 32)), mode="edge")
     tiles = grey.reshape(grey.shape[0] // 32, 32, grey.shape[1] // 32, 32).mean(axis=(1, 3))
-    return dict(size=[w, h], tiles=base64.b64encode(np.round(tiles).astype(np.uint8).tobytes()).decode())
+    words = json.dumps([[q["text"], *(round(v) for v in q["box"])] for q in found["words"]])
+    return dict(size=[w, h], words=hashlib.sha256(words.encode()).hexdigest()[:16],
+                tiles=base64.b64encode(np.round(tiles).astype(np.uint8).tobytes()).decode())
 
 
 def same_design(a, b):
-    """Chrome draws a few pixels a shade differently now and then; one other digit is too much."""
-    if a["size"] != b["size"]:
+    """Chrome draws a few pixels a shade differently now and then; another word is too much."""
+    if (a["size"], a["words"]) != (b["size"], b["words"]):
         return False
     x, y = (np.frombuffer(base64.b64decode(q["tiles"]), np.uint8).astype(int) for q in (a, b))
     return bool(np.abs(x - y).max() <= 1)
+
+
+def same_picture(a, b):
+    """As same_design, with both pictures at hand: hardly any pixel is clearly another one."""
+    return a.shape == b.shape and int((np.abs(a.astype(int) - b).max(axis=2) > 24).sum()) <= 5
 
 
 def manifest():
@@ -143,7 +151,7 @@ def unpack(package):
 def capture(browser, package, path, size):
     """The scene of one page of a template, opened as if on its own website."""
     folder = unpack(package).resolve()
-    missing = []
+    missing, refused = [], set()
 
     def serve(route):
         url = urllib.parse.urlsplit(route.request.url)
@@ -163,8 +171,8 @@ def capture(browser, package, path, size):
                 body, kind = fetch(route.request.url)
                 route.fulfill(body=body, content_type=kind, headers={"Access-Control-Allow-Origin": "*"})
             else:
+                refused.add(url.hostname)
                 route.abort()
-                return
         except Exception as error:                           # noqa: BLE001
             missing.append(f"{route.request.url[:120]}: {error}")
             route.abort()
@@ -178,6 +186,8 @@ def capture(browser, package, path, size):
     browser.page.clock.pause_at("2026-01-15T10:00:00Z")
     browser.page.add_init_script(CHANCE)
     browser.page.goto(f"https://template.test/{path}", wait_until="load")
+    browser.page.wait_for_load_state("networkidle")          # parts that a script asks for later
+    browser.page.wait_for_timeout(500)
     browser.page.clock.run_for(3000)                         # charts and menus settle
     browser.page.evaluate("scrollTo(0, 0)")
     browser.evaluate(STILL)
@@ -193,6 +203,8 @@ def capture(browser, package, path, size):
     else:
         missing.append("the page never stands still")
     out = scene.read(browser)
+    if refused:
+        print(f"{path}: left out what it asks of {', '.join(sorted(refused))}", flush=True)
     browser.fresh()
     return out, missing
 
@@ -202,17 +214,17 @@ def design(browser, name, *where, final=False):
     want = None if final else known_designs().get(name)
     for _ in range(6):
         found, missing = capture(browser, *where)
-        if want is None or same_design(want, outline(found["frame"])):
+        if want is None or same_design(want, outline(found)):
             break
     else:
         missing = missing + ["this design is not the one in designs.json: scores can't be compared"]
     return found, missing
 
 
-def save(found, folder):
+def save(found, folder, missing=()):
     folder.mkdir(parents=True, exist_ok=True)
     Image.fromarray(found["frame"]).save(folder / "design.png")
-    truth = {k: v for k, v in found.items() if k != "frame"} | dict(made_by=reader_version())
+    truth = {k: v for k, v in found.items() if k != "frame"} | dict(made_by=reader_version(), warnings=list(missing))
     (folder / "truth.json").write_text(json.dumps(truth, ensure_ascii=False), encoding="utf-8")
 
 
@@ -235,9 +247,9 @@ def main():
                 continue
             found, missing = (capture(browser, package, path, size) if args.write_designs
                               else design(browser, name, package, path, size))
-            save(found, Path(args.out) / name)
+            save(found, Path(args.out) / name, missing)
             if args.write_designs:
-                kept_designs[name] = outline(found["frame"])
+                kept_designs[name] = outline(found)
                 (HERE / "designs.json").write_text("{\n" + ",\n".join(
                     f" {json.dumps(k)}: {json.dumps(v)}" for k, v in sorted(kept_designs.items())) + "\n}\n", encoding="utf-8")
             print(f"{name}: {len(found['words'])} words, {len(found['boxes'])} boxes, "

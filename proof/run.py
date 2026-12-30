@@ -13,6 +13,7 @@ summary.md. The run doesn't fail on a bad score: it says where the engine stands
 """
 import argparse
 import datetime
+import hashlib
 import json
 import subprocess
 import sys
@@ -71,6 +72,12 @@ def drawing(truth, page, faults):
     return sheet
 
 
+def version():
+    """Changes when the score or the answers could."""
+    files = ("score.py", "letters.py", "scene.py", "pages.py", "pages.json")
+    return hashlib.sha256(b"".join((HERE / f).read_bytes() for f in files)).hexdigest()[:12]
+
+
 def judge(browser, html, truth):
     """The faults of one finished page against the right answers."""
     browser.resize(truth["size"])
@@ -81,14 +88,16 @@ def judge(browser, html, truth):
 
 
 def one(browser, name, truth, out, reader, again=False):
+    """Builds one page and judges it; `again` judges the build that is there already."""
     out.mkdir(parents=True, exist_ok=True)
+    stamp = dict(name=name, reader=reader, score=version(), warnings=truth.get("warnings", []))
     design = out / "design.png"
     if again and not (out / "report.json").exists():
         print(f"{name}: not built yet, nothing to judge again", flush=True)
         return None
     if again:
         old = np.asarray(Image.open(design).convert("RGB"))
-        if not pages.same_design(pages.outline(old), pages.outline(truth["frame"])):
+        if not pages.same_picture(old, truth["frame"]):
             print(f"{name}: the design is another one now, build it again", flush=True)
             for f in ("faults.json", "faults.png"):
                 (out / f).unlink(missing_ok=True)
@@ -103,16 +112,17 @@ def one(browser, name, truth, out, reader, again=False):
             report = json.loads((out / "report.json").read_text(encoding="utf-8"))
         else:
             html, report = build(design, out, name, holdout=True, browser=browser, log=lambda *_: None, reader=reader)
+        result, page = judge(browser, html, truth)
     except Exception:                                        # noqa: BLE001
         (out / "crash.txt").write_text(traceback.format_exc())
-        print(f"{name}: THE BUILD CRASHED, see {out / 'crash.txt'}", flush=True)
-        result = dict(name=name, crashed=True, **{k: dict(right=0, all=len(truth[k])) for k in ("words", "boxes", "pictures")
-                                                  if truth.get(k + "_known", True)})
+        print(f"{name}: CRASHED, see {out / 'crash.txt'}", flush=True)
+        result = dict(stamp, crashed=True, **{k: dict(right=0, all=len(truth[k])) for k in ("words", "boxes", "pictures")
+                                              if truth.get(k + "_known", True)})
         (out / "faults.json").write_text(json.dumps(result), encoding="utf-8")
         return result
-    result, page = judge(browser, html, truth)
+    (out / "crash.txt").unlink(missing_ok=True)
     drawing(truth, page, result["faults"]).save(out / "faults.png")
-    result.update(name=name, mae=report["score"]["mae"])
+    result.update(stamp, mae=report["score"]["mae"])
     (out / "faults.json").write_text(json.dumps(result, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
     print(line(result), flush=True)
     return result
@@ -127,7 +137,7 @@ def line(r):
             f"blemishes {r['blemishes']}, faults {len(r['faults'])} ({sum(f['seen'] for f in r['faults'])} seen), mae {r['mae']}")
 
 
-def summary(results, title, wanted):
+def summary(results, title, wanted, reader=None):
     t = score.total(results)
     crashed = [r["name"] for r in results if r.get("crashed")]
     lost = [n for n in wanted if n not in {r["name"] for r in results}]
@@ -137,6 +147,11 @@ def summary(results, title, wanted):
         out += [f"**{len(crashed)} crashed** and count as all wrong, but add no faults: {', '.join(crashed)}.", ""]
     if lost:
         out += [f"**NOT COMPLETE: {len(lost)} of {len(wanted)} pages have no result**: {', '.join(lost)}.", ""]
+    old = [r["name"] for r in results if reader and (r.get("reader"), r.get("score")) != (reader, version())]
+    if old:
+        out += [f"**NOT ONE RUN: {len(old)} pages were judged with another reader or another score**: {', '.join(old)}. "
+                "Judge them again with --rescore.", ""]
+    out += [f"**{r['name']}: {w}.**\n" for r in results for w in r.get("warnings", [])]
     out += ["| | Right | Of | Share | Worst page |", "|---|---|---|---|---|"]
     for g in ("words", "boxes", "pictures"):
         if t[g]["all"]:
@@ -204,11 +219,11 @@ def main():
                         found, missing = pages.design(browser, name, *where, final=bool(args.final))
                         for m in missing:
                             print(f"{name}: WARNING {m}", flush=True)
-                        pages.save(found, kept)
+                        pages.save(found, kept, missing)
                         truth = load(kept)
                 results.append(one(browser, name, truth, out / name, args.reader, args.rescore))
     results = [r for r in results if r]
-    text = summary(results, f"{group.capitalize()} pages, read with {args.reader}", [j[0] for j in jobs])
+    text = summary(results, f"{group.capitalize()} pages, read with {args.reader}", [j[0] for j in jobs], args.reader)
     if (n == 1 or args.summary) and not args.only:
         out.mkdir(parents=True, exist_ok=True)
         (out / "summary.md").write_text(text, encoding="utf-8")
