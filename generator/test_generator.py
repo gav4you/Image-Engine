@@ -2030,7 +2030,7 @@ class RuleTests(unittest.TestCase):
         self.assertIn(">a</s> </span>", emit.text_html(text, 0))
 
     def test_feet_and_bars_of_letters_are_no_lines(self):
-        for text in ("22", "1222", "2.22", "LEE", "ELLE", "BILL", "SELL", "44", "444", "HEAT", "e-e"):
+        for text in ("22", "1222", "2.22", "LEE", "ELLE", "BILL", "SELL", "44", "444", "HEAT", "e-e", "ft", "4ft", "#4"):
             for size in (12, 14, 18, 24, 28):
                 source, [word] = self.drawn([(30, text, None)], size=size)
                 self.assertIsNone(rules.find(word, source), (text, size))
@@ -2080,8 +2080,49 @@ class RuleTests(unittest.TestCase):
                          spans=[(15, 30, 0, 150, 1), (55, 30, 0, 150, 1)])
         rules.put_back([text])
         html = emit.text_html(text, 0)
-        self.assertIn('text-decoration:none">a<i style="position:absolute;left:0;width:40px;top:11px;height:2px', html)
+        self.assertIn('text-decoration:none;position:relative">a<i style="position:absolute;left:0;width:40px;top:11px;height:2px', html)
         self.assertIn('>b<i style="position:absolute;left:0;width:100%', html)
+        # Between two pixel rows a line of the text's own colour is paler, and stays behind the letters.
+        rule.color = (120, 120, 120)
+        rules.put_back([text])
+        self.assertNotIn("<i ", emit.text_html(text, 0))
+
+    def test_a_strike_may_cover_the_ends_of_a_price_in_part(self):
+        source, [word] = self.drawn([(30, "$98.94", None)])
+        source = source.copy()
+        x0, _, x1, _ = word.ink
+        source[33, x0:x1] = (30, 60, 200)
+        source[33, [x0, x1 - 1]] = (200, 210, 240)
+        rule = rules.find(word, source)
+        self.assertEqual(rule and rule.kind, "s")
+
+    def test_a_hatched_strip_under_a_word_is_no_line(self):
+        source, [word] = self.drawn([(30, "Sale!", None)], size=40)
+        source = source.copy()
+        x0, _, x1, y1 = word.ink
+        for r in range(4):
+            columns = np.arange(x0, x1)
+            source[y1 + 3 + r, columns[(columns + r) % 5 > 0]] = (30, 60, 200)
+        self.assertIsNone(rules.find(word, source))
+
+    def test_a_strip_ends_with_its_word(self):
+        """Its space is part of the word's element, and a line over it makes the next price negative."""
+        from render import Browser
+        browser = Browser((300, 80))
+        try:
+            rule = rules.Rule("s", 33, 35, (230, 0, 0), (10, 60), (255, 255, 255))
+            words = [ocr.Word(w, 95, (x, 25, x + 50, 40), "test", rule=r) for w, x, r in (("$49.90", 10, rule), ("$39.90", 70, None))]
+            text = emit.Text([("$49.90 $39.90", (0, 0, 0))], 10, 40, 400, 16, ascent=16, box=(10, 25, 120, 40), words=words,
+                             spans=[(25, 50, 0, 320, 6), (85, 50, 0, 320, 6)])
+            rules.put_back([text])
+            browser.load(emit.document("#fff", [], [], [text], size=(300, 80)))
+            strip, ink = browser.evaluate("""() => { const s = document.querySelector('s'), r = document.createRange();
+                r.selectNodeContents(s.firstChild); return [s.querySelector('i').getBoundingClientRect().toJSON(), r.getBoundingClientRect().toJSON()]; }""")
+            self.assertAlmostEqual(strip["left"], ink["left"], delta=0.1)
+            self.assertAlmostEqual(strip["right"], ink["right"], delta=0.1)
+            self.assertAlmostEqual(strip["top"], 33, delta=0.1)
+        finally:
+            browser.close()
 
 
 class EvaluateTests(unittest.TestCase):

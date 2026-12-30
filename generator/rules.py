@@ -26,7 +26,7 @@ THICK = 0.16       # most a line's thickness, as a share of the word's height
 REACH = 0.35       # how far under a word's ink its line may lie, as a share of its height
 FEET = 0.06        # most of an underline that letters may stand on, as a share of its width, and more per descender
 DESCEND = set("gjpqyQJ,;()[]{}|/\\$@_ç§µ")   # characters that go below the line of the letters
-BARS = set("4AHEFBPRe-–—=+~±€")               # characters with a bar of their own near the middle
+BARS = set("4AHEFBPRetf#-–—=+~±€")            # characters with a bar of their own near the middle
 PAST = 0.35        # how far a line may run on past its words, as a share of the height
 
 
@@ -79,7 +79,8 @@ def find(word, source):
             continue
         # A line through the letters stands apart from the bars of E, H or e, which end with the letter.
         level = ((a + b) / 2) / high
-        whole = row[a:b].min() >= THROUGH
+        rim = len(word.text) > 3                         # its ends may cover their pixels in part; "9+" has none
+        whole = (share[a:b, x0 + rim:x1 - rim] >= INK).mean(axis=1).min() >= THROUGH
         if 0.25 <= level <= 0.75 and whole and len(word.text) > 1 and max(row[a - 1], row[b]) <= CLEAR:
             if all(c in BARS for c in word.text):
                 continue
@@ -96,9 +97,9 @@ def find(word, source):
         between[[0, -1]] = False                         # the line's ends may cover their pixels in part
         if kind == "u" and word.text[-1] in ".,;:!?)":
             # The full stop after a link has no line.
-            last = np.flatnonzero(line[x0:x1])[-1]
-            if x1 - x0 - last <= 0.6 * high:
-                between[last:] = False
+            last = np.flatnonzero(line[x0:x1])[-1:]
+            if len(last) and x1 - x0 - last[0] <= 0.6 * high:
+                between[last[0]:] = False
         if not between.any() or not line[x0:x1][between].all():
             continue
         broken = max((q - p for p, q in runs(~line[x0:x1])), default=0)

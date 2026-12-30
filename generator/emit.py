@@ -223,6 +223,14 @@ def word_places(t):
     return out
 
 
+def same_ink(rule, ink):
+    """Whether a line has the letters' colour, or is a paler layer of it, as between two pixel rows."""
+    bg = rule.background
+    d, e = [a - b for a, b in zip(rule.color, bg)], [a - b for a, b in zip(ink, bg)]
+    k = sum(a * b for a, b in zip(d, e)) / max(sum(b * b for b in e), 1)
+    return similar(rule.color, ink) or (0 < k <= 1 and max(abs(a - k * b) for a, b in zip(d, e)) <= 30)
+
+
 def ruled_html(rule, text, space, baseline, ink, ascent, reach=None):
     """(the word with its line, what follows it). A line that runs on takes in the space.
 
@@ -230,10 +238,10 @@ def ruled_html(rule, text, space, baseline, ink, ascent, reach=None):
     It lies behind them, which shows where its colour isn't theirs (`ink`): then it is a strip on top,
     as long as the way to the next word (`reach`) where it runs on.
     """
-    if rule.kind == "s" and not similar(rule.color, ink):
+    if rule.kind == "s" and not same_ink(rule, ink):
         strip = f"position:absolute;left:0;width:{px(reach) if rule.joined and reach else '100%'};" \
                 f"top:{ascent + rule.top - baseline}px;height:{rule.bottom - rule.top}px;background:{rgb(rule.color)}"
-        return f'<s style="text-decoration:none">{text}<i style="{strip}"></i></s>', space
+        return f'<s style="text-decoration:none;position:relative">{text}<i style="{strip}"></i></s>', space
     if rule.joined:
         text, space = text + space, ""
     style = f"text-decoration:underline {rule.bottom - rule.top}px {rgb(rule.color)};" \

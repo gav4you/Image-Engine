@@ -324,7 +324,7 @@ drawing it in the same headless Chrome that scores the page.
    under 16px keep the face's digits, because the flag of a 12px "1" got lost.
    On two drawn pages with text of 10 to 14px in four typefaces, text-reader
    then read all 48 lines of the built page like the picture's, and the mean
-   error fell from 0.80 and 0.75 to 0.52 and 0.49.
+   error fell from 0.80 and 0.75 to 0.52 and 0.48.
 8. **Write the page** (`emit.py`). Every element is absolutely positioned
    inside its innermost container, so the DOM nests like the design. Text
    paints above images and boxes. Each word is a span at its own offset;
@@ -332,8 +332,8 @@ drawing it in the same headless Chrome that scores the page.
    line. An underlined word is a `<u>` and a struck one an `<s>`, with the
    line at the design's height, thickness and colour. CSS can't place a
    `line-through`, so inside the `<s>` an underline is moved up through the
-   word. An underline lies behind the letters, so a strike in another colour
-   than the word's is a thin strip on top of them instead.
+   word. An underline lies behind the letters, so a strike in a colour of
+   its own is a thin strip on top of them instead.
 
 Fonts are Lato 2.015 subsets renamed **IESans**, because Lato has a Reserved
 Font Name under the OFL. `fonts/build_fonts.py` rebuilds them from the system
@@ -956,10 +956,10 @@ Faults that change what the page says:
   kind, and 738 were read right (716 before). A small "8" under a strike can
   come out as "0": "$842.66" was read as "$042.66".
 - **Short words often lose their line, or stay a picture.** In a test of 13
-  numbers in six typefaces at 13 and 18 px, 133 of 156 underlines and 90 of
-  156 strikes came back; the others are mostly "7", "$1" and "12". Most struck
-  ones that don't can't be read either, so they stay a picture with their
-  line. One digit alone never gets one. A word with both lines keeps the
+  numbers in six typefaces at 13 and 18 px, 133 of 156 underlines and 91 of
+  156 strikes came back; the others are mostly "7", "$1" and "12". Many
+  struck ones that don't can't be read either, so they stay a picture with
+  their line. Of 854 drawn old prices with cents, one was live text without it. One digit alone never gets one. A word with both lines keeps the
   strike only, and a line under a part of a word goes under all of it or is
   lost ("$50.00/mo" with the price struck).
 - **Small capitals beside a word that is all small** ("New T-Shirts and
