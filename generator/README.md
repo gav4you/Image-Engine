@@ -828,14 +828,15 @@ Measured 2026-12-30 with `proof/`, which looks at every word of the built
 page: it must be live text with the right letters, in its place and drawn
 like the design's. All columns are read with text-reader. "First" is d577861,
 "boxes" adds the boxes from edges, "letters" the letters of each line and the
-touch-ups (08d9b2e), "now" the marks between words and the second look at
-badges.
+touch-ups (08d9b2e), "marks" the marks between words and the second look at
+badges (7aaf626; the boxes of a0297b9 changed no count), "now" the letters
+where the design has them, lines under and through words, and small capitals.
 
-| Pages | First | Boxes | Letters | Now |
-|---|---|---|---|---|
-| 29 practice pages from open-source templates | 95.6% | 96.3% | 1886 of 1951 (96.7%) | **1920 (98.4%)** |
-| 7 bourbon-shop pages with serif lettering | 96.2% | 96.4% | **1103 of 1137 (97.0%)** | 1102 (96.9%) |
-| 4 dashboard designs | 97.1% | 97.2% | 763 of 783 (97.4%) | **773 (98.7%)** |
+| Pages | First | Boxes | Letters | Marks | Now |
+|---|---|---|---|---|---|
+| 29 practice pages from open-source templates | 95.6% | 96.3% | 1886 of 1951 (96.7%) | 1920 (98.4%) | **1927 of 1949 (98.9%)** |
+| 7 bourbon-shop pages with serif lettering | 96.2% | 96.4% | 1103 of 1137 (97.0%) | 1102 (96.9%) | **1117 (98.2%)** |
+| 4 dashboard designs | 97.1% | 97.2% | 763 of 783 (97.4%) | 773 (98.7%) | **775 (99.0%)** |
 
 The first two columns come from an earlier version of the score, which counted
 two words fewer and took some right dashes and dots for wrong ones. The words
@@ -843,29 +844,25 @@ still wrong, by what is wrong with them, before the last step and now:
 
 | Fault | Practice | Bourbon shops | Dashboards |
 |---|---|---|---|
-| Left in the picture | 23 → 4 | 7 → 9 | 13 → 1 |
-| Drawn badly | 15 → 16 | 15 → 16 | 3 → 2 |
-| Moved | 7 → 7 | 9 → 9 | 2 → 2 |
-| Missing | 15 → 0 | 1 → 1 | 0 → 0 |
-| Misread | 2 → 2 | 2 → 0 | 0 → 1 |
-| Another letter's shape | 0 → 0 | 0 → 0 | 2 → 3 |
-| Wrong colour | 3 → 2 | 0 → 0 | 0 → 1 |
-| *An icon read as text* | 3 → 1 | 0 → 0 | 0 → 0 |
-| *On the page but not in the design* | 12 → 9 | 17 → 9 | 1 → 1 |
+| Left in the picture | 4 → 4 | 9 → 9 | 1 → 1 |
+| Drawn badly | 16 → 8 | 16 → 5 | 2 → 1 |
+| Moved | 7 → 6 | 9 → 4 | 2 → 2 |
+| Missing | 0 → 0 | 1 → 1 | 0 → 0 |
+| Misread | 2 → 2 | 0 → 1 | 1 → 1 |
+| Another letter's shape | 0 → 0 | 0 → 0 | 3 → 2 |
+| Wrong colour | 2 → 2 | 0 → 0 | 1 → 1 |
+| *An icon read as text* | 1 → 1 | 0 → 0 | 0 → 0 |
+| *On the page but not in the design* | 9 → 11 | 9 → 8 | 1 → 1 |
 
-The last two rows are not part of the word counts above it. Most of what the
-last step won are marks such as "•" and "›", which count as words here, and
-not words of letters.
+The last two rows are not part of the word counts above them. Two more "·" on
+gentelella-order_detail count as not in the design, and as two words fewer,
+though they look as before: the score matches such a small dot or doesn't.
+Faults a person can see went from 57 to 51, 58 to 42 and 43 to 41.
 
-What the last step cost: on the bourbon-shop page 7s-shepherds the "J" of
-"JOURNEY" now runs into the "O": the traced "J" passed the check of its shape
-before and doesn't now, and the plain one is wider. Two Hebrew names that read
-"77" and "717" there are pictures again, which is why that column has two
-more. On Staff, which was not used to set anything, one "·" became "•", which
-counts as misread. Faults a person can see went from 78 to 58, 65 to 56 and 42
-to 44; without touch-ups from 190 to 165, 141 to 132 and 105 to 107. The
-dashboards' rise is marks that are now text in slightly the wrong colour or
-shape and were a picture before.
+Four pages lost a word each or got one more fault: "-2%" on
+soft-ui-dashboard-dashboard, whose "2" is too large before and now, the two
+dots, an "n" in "Participants" on Staff, and "FURY" on ef-home, where the
+small "TM" beside it is now read as part of the word by the score.
 
 The letters of each line lowered the mean error on 38 of the 40 pages. It
 rose on one-page-wonder-index (0.66 to 0.75) and resume-index (0.47 to 0.50),
