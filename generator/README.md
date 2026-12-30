@@ -85,17 +85,20 @@ drawing it in the same headless Chrome that scores the page.
      Edges inside removed text do not count, since the inpainting made them
      up. A component that leaked through a hole in an outline is cut at its
      narrow necks, and a cut stays only where an edge backs it. Colour alone
-     never cuts, so a gradient or a soft shadow stays whole. Each fill is a
+     never cuts, so a gradient stays whole. Each fill is a
      solid colour, a two-stop linear gradient or a multi-stop gradient from
      a median colour profile.
    - *Drawn outlines.* Closed outlines in the shape of a rounded rectangle
      are boxes too: a white field on a white page shows only by its thin
      border, and a pale card by a faint step. A row of boxes with closed gaps
-     is not one box.
+     is not one box. The end of a soft shadow can close too: a line is over
+     at once and a shadow fades, which tells a border from it. A frame drawn
+     around the whole page is a box, and photos lie in it as on the page.
 
    Box edges settle where the edge profile changes, and corner radii follow
-   from how much of each corner the box leaves free. A border belongs to one
-   box: where a header or a table row shares it, the card keeps it, and only
+   from how much of each corner the box leaves free, where the box stands out
+   by at least 12 levels; fainter boxes keep the outline's rougher radii. A
+   card keeps the border it shares with its header or table rows, and only
    the line between the parts stays. Single sides can have borders of their
    own (a line under a header, a coloured bar down a card). A `box-shadow`
    is fitted with an erf model against the colour of the page or of the card
@@ -105,7 +108,9 @@ drawing it in the same headless Chrome that scores the page.
    half on top.
 5. **Find images.** The containers are rendered and the residual against
    the plate marks pictorial regions. Inside containers only textured residue
-   counts. Regions merge only when the union adds little empty area. Each
+   counts. Outside them a large soft area that no fill comes close to, such
+   as a sky, belongs to the photo. Regions merge only when the union adds
+   little empty area. Each
    side then reaches across the edge band, up to 7px, to the edge it faces:
    the near edge of a box beyond it, the frame, or a side of the box that
    holds it. Boxes beside the region and cards lying on top of it do not
@@ -264,10 +269,10 @@ references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 
 | Page | Kind | MAE | Raster coverage | Text recall | Matched text area | Text offset | Text colour ΔE00 | DOM text chars |
 |---|---|---|---|---|---|---|---|---|
-| Student `21320(7).webp` | generated | **4.079** | 27.5% | **93.4%** | 97.8% | **0.52 px** | **2.02** | 947 |
-| Teacher `21325(7).webp` | generated | **4.566** | 28.6% | **96.8%** | 97.7% | **0.94 px** | **2.27** | 1190 |
-| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.417** | 31.2% | **97.2%** | 99.0% | **0.42 px** | **1.80** | 878 |
-| Staff `21327(1).webp` | engine test artifact (holdout) | **4.734** | 29.6% | **93.3%** | 95.4% | **1.10 px** | **2.27** | 1313 |
+| Student `21320(7).webp` | generated | **4.042** | 27.6% | **93.9%** | 97.9% | **0.68 px** | **2.02** | 947 |
+| Teacher `21325(7).webp` | generated | **4.480** | 30.5% | **96.8%** | 97.7% | **0.94 px** | **2.27** | 1190 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.414** | 31.2% | **97.2%** | 99.0% | **0.42 px** | **1.80** | 878 |
+| Staff `21327(1).webp` | engine test artifact (holdout) | **4.674** | 29.6% | **92.4%** | 95.0% | **1.11 px** | **2.27** | 1313 |
 | Student v25 | hand-made prototype | 19.535 | 7.3% | 48.0% | 93.7% | 14.12 px | 4.60 | 1081 |
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.1% | 94.4% | 13.44 px | 5.10 | 1284 |
 
@@ -352,14 +357,14 @@ not read, or were read and then dropped.
 | Colour split seeded the same for every call | 4.328 / 91.8% | 5.341 / 96.3% | 3.687 / 96.5% | 5.109 / 91.4% |
 | Photos grow under the cards on them (c36c56a) | 4.313 / 91.8% | 4.884 / 96.3% | 3.646 / 96.5% | 5.097 / 91.4% |
 | Rebuilt glyphs off their baseline rejected | 4.314 / 92.3% | 4.884 / 96.3% | 3.646 / 96.5% | 5.097 / 91.4% |
-| Boxes from edges and outlines instead of a colour split | **4.079** / 93.4% | **4.566** / 96.8% | **3.417** / 97.2% | **4.734** / 93.3% |
+| Boxes from edges and outlines instead of a colour split | **4.042** / 93.9% | **4.480** / 96.8% | **3.414** / 97.2% | **4.674** / 92.4% |
 
 Each cell is MAE / text recall. The start row's recall is rescored with the
 in-line "&" counted, which changes it by up to 0.3 points from the table at
 91ed03c. Over the round, up to the last
 step but one, MAE fell by 1.39–1.87 per page, 22–34%. In the last step the
 mean text offset grew on Teacher (0.54 to 0.94 px) and Staff (0.88 to
-1.10 px) while more of their words were read; the cause was not looked for.
+1.11 px) while more of their words were read; the cause was not looked for.
 
 Taken apart, the per-word moves did nearly all of the second row's gain.
 The moves alone, with the old masks, gave 5.067, 6.180, 5.052 and 5.850. The
@@ -400,11 +405,11 @@ is right when every side is within 2px or it overlaps by 90%.
 | Boxes right | Before | After |
 |---|---|---|
 | Student (30) and Teacher (31), used for tuning | 26 | 56 |
-| Rabbi (28) and Staff (31) | 41 | 51 |
-| 29 practice pages (298), built with Tesseract | 156 | 250 |
+| Rabbi (28) and Staff (31) | 41 | 54 |
+| 29 practice pages (298), built with Tesseract | 156 | 249 |
 
 All counts are of the finished pages. On the practice pages, blemishes fell from 95 to
-54 and all faults a person can see from 389 to 304. The method was tuned on
+60 and all faults a person can see from 389 to 310. The method was tuned on
 these pages as well, so they are no holdout. Staff was looked at once near
 the end: a dash read on its search box's outline had opened the outline, and
 the header was lost.
@@ -639,6 +644,9 @@ Faults of shape:
   its button share one outline, only the button is found.
 - **Boxes over a photo in nearly its colour are missed**, such as a dark
   see-through menu bar on a dark photo.
+- **A photo with a plain backdrop is cut into pieces.** The backdrop and the
+  dark areas pass for flat surfaces, so only the parts in between are
+  pictures and straight seams show (the `clean-blog-contact` practice page).
 
 Causes and limits:
 

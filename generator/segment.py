@@ -667,6 +667,8 @@ def box_shapes(plate, zone=None):
                 shapes.setdefault(box, shape)
     f = cv2.GaussianBlur(plate.astype(np.float32), (0, 0), 0.7)
     slope = np.sqrt((cv2.Sobel(f, cv2.CV_32F, 1, 0) ** 2 + cv2.Sobel(f, cv2.CV_32F, 0, 1) ** 2).max(axis=2)) / 8
+    # A shape ends beside its line, not on it.
+    slope = cv2.dilate(slope, np.ones((3, 3), np.uint8))
     ranked = []
     for box, (mask, radius) in shapes.items():
         x0, y0, x1, y1 = box
@@ -680,11 +682,13 @@ def box_shapes(plate, zone=None):
                 calm = min(calm, float((np.abs(line - np.median(line, axis=0)).max(axis=1) <= 14).mean()))
         sharp = float(np.minimum(slope[y0:y1, x0:x1][rim], 12).mean())
         ranked.append((sharp * (0.5 + 0.5 * calm), box, mask, radius))
-    kept = []
+    kept, boxes = [], np.zeros((len(ranked), 4), int)
     for sharp, box, mask, radius in sorted(ranked, key=lambda s: (-s[0], s[1])):
-        if not any(overlap(box, k[0]) >= 0.75 and max(abs(p - q) for p, q in zip(box, k[0])) <= 10 for k in kept):
+        close = np.flatnonzero(np.abs(boxes[:len(kept)] - box).max(axis=1) <= 10)
+        if not any(overlap(box, kept[i][0]) >= 0.75 for i in close):
+            boxes[len(kept)] = box
             kept.append((box, mask, radius))
-    boxes = [k[0] for k in kept]
+    boxes = boxes[:len(kept)]
     return [k for k in kept if not joined(plate, k[0], boxes)]
 
 
@@ -695,8 +699,9 @@ def joined(plate, box, boxes, tol=2, gap=3):
     of a progress bar.
     """
     x0, y0, x1, y1 = box
-    row = sorted(b for b in boxes if b != box and abs(b[1] - y0) <= tol and abs(b[3] - y1) <= tol
-                 and b[0] >= x0 - tol and b[2] <= x1 + tol and b[2] - b[0] < x1 - x0 - tol)
+    row = boxes[(np.abs(boxes[:, 1] - y0) <= tol) & (np.abs(boxes[:, 3] - y1) <= tol) & (boxes[:, 0] >= x0 - tol) &
+                (boxes[:, 2] <= x1 + tol) & (boxes[:, 2] - boxes[:, 0] < x1 - x0 - tol)]
+    row = sorted(tuple(int(v) for v in b) for b in row)
     at, count = None, 0
     for b in row:
         if at is None:
@@ -789,18 +794,29 @@ def rough(px, step=8):
     return out
 
 
-def side_line(plate, box, side, d, whole=False):
+def side_line(plate, box, side, d, whole=False, radius=0):
     """The pixels d outside one side of a box (-1 is its own last line), middle half or whole."""
     x0, y0, x1, y1 = box
     qx, qy = (x1 - x0) // 4, (y1 - y0) // 4
     if whole:                       # all but the corners, which may be round
         qx, qy = min(qx, max(10, qx // 2)), min(qy, max(10, qy // 2))
+    if radius:
+        qx, qy = (max(q, min(int(radius) + 1, int(0.4 * long))) for q, long in ((qx, x1 - x0), (qy, y1 - y0)))
     if side in ("top", "bottom"):
         return plate[y0 - 1 - d if side == "top" else y1 + d, x0 + qx:x1 - qx].astype(np.float32)
     return plate[y0 + qy:y1 - qy, x0 - 1 - d if side == "left" else x1 + d].astype(np.float32)
 
 
-def drawn_border(plate, box, least=6, widest=3):
+def fades(lines, share=0.75):
+    """Whether lines of pixels going outwards from a box show a shadow, not a border.
+
+    A border is over at once. A shadow is as dark beside its card, but fades.
+    """
+    whole = max(np.abs(p - lines[0]).max() for p in lines)
+    return max(np.abs(q - p).max() for p, q in zip(lines, lines[2:])) < share * whole
+
+
+def drawn_border(plate, box, radius=0, least=6, widest=3):
     """The thin line of one colour that runs around a box: (box, width, colour) or None.
 
     An input field or a plain card can have the colour of the page around it.
@@ -811,7 +827,7 @@ def drawn_border(plate, box, least=6, widest=3):
     if min(x1 - x0, y1 - y0) < 12:
         return None
     room = {"top": y0, "bottom": h - y1, "left": x0, "right": w - x1}
-    ends, widths, colours = {}, [], []
+    ends, widths, colours, back = {}, [], [], []
     for side in room:
         if room[side] <= 1:
             continue                # cut off by the picture's edge
@@ -828,7 +844,10 @@ def drawn_border(plate, box, least=6, widest=3):
         if not run or len(run) > widest:
             return None
         middle = max(run, key=lambda d: np.abs(lines[d] - inside).max())
-        px = side_line(plate, box, side, middle, whole=True)
+        out = [np.median(side_line(plate, box, side, d), axis=0) for d in range(middle, min(middle + 7, room[side]))]
+        if len(out) > 3:
+            back.append(fades(out))
+        px = side_line(plate, box, side, middle, whole=True, radius=radius)
         if (np.abs(px - lines[middle]).max(axis=1) <= max(10, 0.15 * np.abs(lines[middle] - inside).max())).mean() < 0.85:
             return None
         ends[side] = run[-1] + 1
@@ -836,6 +855,8 @@ def drawn_border(plate, box, least=6, widest=3):
         colours.append((lines[middle], lines[middle] - inside))
     if len(ends) < 3:
         return None
+    if back and np.mean(back) > 0.5:
+        return None                 # a shadow
     # A card can have one side in a stronger colour. The other three count.
     force = [np.linalg.norm(s) for _, s in colours]
     if len(colours) == 4 and max(force) > 2.5 * sorted(force)[2]:
@@ -998,8 +1019,8 @@ def outlined(plate, lab, zone=None, limit=6.5, min_area=300):
                                            x1 <= b[2] + 3 and y1 <= b[3] + 3) for b in bars):
             continue
         sides = (x0 <= 1, y0 <= 1, x1 >= plate.shape[1] - 1, y1 >= plate.shape[0] - 1)
-        if size > 0.8 * frame or sum(sides) > 1:
-            continue
+        if sum(sides) > 1 or size > 0.8 * frame and (any(sides) or not drawn_border(plate, box, max(radius))):
+            continue                # the page itself, unless a line is drawn around it
         if any(sides):
             x0, y0, x1, y1 = box = (0 if sides[0] else x0, 0 if sides[1] else y0, plate.shape[1] if sides[2] else x1,
                                     plate.shape[0] if sides[3] else y1)
@@ -1038,10 +1059,15 @@ def outlined(plate, lab, zone=None, limit=6.5, min_area=300):
         label = int(np.bincount(lab[y0:y1, x0:x1][ys, xs]).argmax())
         fill, resid = surface_fill(plate, ys + y0, xs + x0, box, limit)
         ly, lx = np.nonzero(lining)
+        if resid > limit and size > 0.8 * frame:
+            # What a frame around the whole page holds is no single surface. What lies along it may be.
+            colour = flat_colour(px[(depth > 6) & (depth <= 12) & clean], 14)
+            if colour is not None:
+                fill, resid = Fill("solid", tuple(float(v) for v in colour)), 0.0
         some = slice(None, None, max(1, len(ly) // 400))
         own = np.array([fill.colour_at(x + x0, y + y0, box) for y, x in zip(ly[some], lx[some])])
         near = (np.abs(px[ly[some], lx[some]] - own).max(axis=1) <= 14).mean()
-        line = drawn_border(plate, box) if bar is None else None
+        line = drawn_border(plate, box, max(radius)) if bar is None else None
         if line:
             if resid <= limit:
                 found.append(Container(line[0], fill, radius, border=line[1:], label=label, traced=True, settled=True))
@@ -1057,7 +1083,7 @@ def outlined(plate, lab, zone=None, limit=6.5, min_area=300):
     return found
 
 
-def add_outlined(found, shapes, tol=8):
+def add_outlined(plate, found, shapes, tol=8):
     """Boxes from outlines replace the components that are parts of them."""
     def part(c, s):
         x0, y0, x1, y1 = s.box
@@ -1067,8 +1093,22 @@ def add_outlined(found, shapes, tol=8):
         cx, cy = (c.box[0] + c.box[2]) / 2, (c.box[1] + c.box[3]) / 2
         there = np.abs(np.array(c.fill.colour_at(cx, cy, c.box)) - s.fill.colour_at(cx, cy, s.box)).max()
         return c.area >= 0.85 * s.area or there <= tol
-    kept = [c for c in found if c.kind != "box" or not any(part(c, s) for s in shapes)]
+    kept = [c for c in found if c.kind != "box" or not any(part(c, s) or halo(plate, c.box, s.box) for s in shapes)]
     return kept + shapes
+
+
+def halo(plate, box, inner, widest=14, step=8, fade=5):
+    """Whether a box is only the shadow around another: a thin rim that fades out."""
+    gaps = [inner[0] - box[0], inner[1] - box[1], box[2] - inner[2], box[3] - inner[3]]
+    if min(gaps) < 0 or max(gaps) < 3 or max(gaps) > widest or min(box[:2]) < 3 or \
+            box[2] + 3 > plate.shape[1] or box[3] + 3 > plate.shape[0]:
+        return False
+    def change(side, a, b):
+        return np.abs(np.median(side_line(plate, box, side, a), axis=0) -
+                      np.median(side_line(plate, box, side, b), axis=0)).max()
+    sides = ("left", "top", "right", "bottom")
+    return (max(change(side, 1, -2) for side in sides) <= step and
+            max(change(side, -1, -gap) for side, gap in zip(sides, gaps) if gap) >= fade)
 
 
 def two_tone(px, clean):
@@ -1173,7 +1213,7 @@ def find_containers(plate, lab, zone=None, min_area=300, min_rect=0.75, max_resi
             found.append(Container(box, fill, radius, label=index))
         elif area >= 5000:
             found += strips(plate, filled, sub, (x0, y0), label=index, least=min_area)
-    found = add_outlined(found, outlined(plate, lab, zone))
+    found = add_outlined(plate, found, outlined(plate, lab, zone))
     frame = plate.shape[1] * plate.shape[0]
     found = [c for c in found if c.area < 0.98 * frame]
     return found, background, surfaces
@@ -1450,6 +1490,8 @@ def fit_border(plate, c, owned):
     hits = []
     for prof in profiles.values():
         ring, outside = prof[0], prof[min(3, len(prof) - 1)]
+        if len(prof) > 3 and fades(prof):
+            continue
         if np.abs(ring - fill).max() > 8 and np.abs(ring - outside).max() > 8 and (ring - fill) @ (ring - outside) > 0:
             hits.append(ring)
     if len(hits) >= 3 and np.ptp(np.array(hits), axis=0).max() <= 20:
@@ -1805,7 +1847,11 @@ def analyze_plate(plate, glyphs=None):
                 # Smaller pieces of the same surface (a strip cut off by the
                 # search box) do not block; everything else does.
                 same = not o.traced and o.area < c.area and np.abs(np.array(o.fill.color) - base).max() <= 12
-                if o is not c and o.kind == "box" and not same:
+                # So does a strip that is another surface, such as the header
+                # above the page; the arms of one L may grow over each other.
+                if o.kind == "region" and (o.label == c.label or np.abs(np.array(o.fill.color) - base).max() < 5):
+                    continue
+                if o is not c and not same:
                     ox0, oy0, ox1, oy1 = o.box
                     others[max(0, oy0):max(0, oy1), max(0, ox0):max(0, ox1)] = True
             others = cv2.dilate(others.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
@@ -1842,7 +1888,8 @@ def analyze_plate(plate, glyphs=None):
             fit_border(plate, c, owned)
         outside = ring_colour(plate, c.box, owned, busy=busy)
         if outside is None:
-            outside = c.parent.fill.color if c.parent else background.color
+            outside = next((f.color for f in (c.parent and c.parent.fill, page, background) if f),
+                           tuple(np.median(plate[::4, ::4].reshape(-1, 3), axis=0)))
         ground = c.parent.fill if c.parent else page
         flat = ground is not None and ground.kind == "solid"
         fit_shadow(plate, c, owned, ground.color if flat else outside, busy, flat)
@@ -1976,8 +2023,9 @@ def cut_out(plate, box, roots):
             order.append(c)
             paint(c.children)
     paint(roots)
-    holds = [i for i, c in enumerate(order) if c.box[0] <= box[0] and c.box[1] <= box[1]
-             and box[2] <= c.box[2] and box[3] <= c.box[3]]
+    # It may stick out of that box by one pixel, as in emit.inner.
+    holds = [i for i, c in enumerate(order) if c.box[0] - 1 <= box[0] and c.box[1] - 1 <= box[1]
+             and box[2] <= c.box[2] + 1 and box[3] <= c.box[3] + 1]
     start = min(holds, key=lambda i: order[i].area) + 1 if holds else 0
     x0, y0, x1, y1 = box
     picture = plate[y0:y1, x0:x1].copy()
@@ -2111,6 +2159,26 @@ def edge_band(containers, shape, width=6):
     return band
 
 
+def cover(containers, shape):
+    """The pixels that lie in a container. A frame around the page holds photos as the page does."""
+    out = np.zeros(shape[:2], bool)
+    for c in containers:
+        if c.border and c.area > 0.8 * out.size:
+            continue
+        x0, y0, x1, y1 = c.box
+        out[max(0, y0):y1, max(0, x0):x1] = True
+    return out
+
+
+def cloudy(plate, sl, part, share=0.004, limit=6):
+    """Whether a smooth area is part of a photo, such as a sky: large, and no fill comes close."""
+    if part.sum() < share * plate.shape[0] * plate.shape[1]:
+        return False
+    ys, xs = np.nonzero(part)
+    box = (sl[1].start, sl[0].start, sl[1].stop, sl[0].stop)
+    return fit_fill(plate, ys + box[1], xs + box[0], box)[1] > limit
+
+
 def raster_regions(plate, render, busy=None, band=None, weak=12, min_area=12,
                    pad=1, gap=1, owner=None, covered=None):
     """Boxes around what the rendered containers fail to explain.
@@ -2144,9 +2212,9 @@ def raster_regions(plate, render, busy=None, band=None, weak=12, min_area=12,
             continue
         part = lab[sl] == i
         tex = int((part & textured[sl]).sum())
-        if part.sum() < min_area or tex < min_area:
+        if part.sum() < min_area:
             continue
-        if tex < 0.1 * part.sum() and tex < 300:
+        if (tex < min_area or tex < 0.1 * part.sum() and tex < 300) and not cloudy(plate, sl, part):
             continue
         y0, y1, x0, x1 = sl[0].start, sl[0].stop, sl[1].start, sl[1].stop
         boxes.append((max(0, x0 - pad), max(0, y0 - pad), min(w, x1 + pad), min(h, y1 + pad)))

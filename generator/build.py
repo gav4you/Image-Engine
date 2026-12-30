@@ -87,10 +87,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             found = emit.inner(roots, box)
             return id(found) if found is not None else None
 
-        covered = np.zeros(plate.shape[:2], bool)
-        for c in emit.walk(roots):
-            x0, y0, x1, y1 = c.box
-            covered[max(0, y0):y1, max(0, x0):x1] = True
+        covered = segment.cover(emit.walk(roots), plate.shape)
         raster_boxes = segment.raster_regions(plate, boxes_only, busy, band, owner=owner,
                                               covered=covered)
         raster_boxes = segment.reach_edges(raster_boxes, list(emit.walk(roots)), plate.shape,
@@ -106,9 +103,9 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             roots = segment.nest(everything)
             # A patch can start a few pixels short of a picture (the edge band
             # it skips); without this the page colour shows through the gap.
+            boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400]))
             raster_boxes = segment.reach_edges(raster_boxes, list(emit.walk(roots)), plate.shape,
                                              wrong=wrong(boxes_only))
-            boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400]))
         grown = segment.grow_rasters(raster_boxes, list(emit.walk(roots)), plate, boxes_only, glyphs)
         if grown != list(raster_boxes):
             raster_boxes = segment.merge_boxes(grown, gap=0, owner=owner)
