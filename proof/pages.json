@@ -1,0 +1,649 @@
+{
+ "packages": {
+  "startbootstrap-modern-business": {
+   "version": "5.0.7",
+   "integrity": "sha512-noE0Mmsqu2+3f8SJf7QRRLggxBXCn7bPnB+eVxDkIf4rl4o7N5GO9339CnCHp/iW4NRuAZk85TYE6KXmGo2/5Q==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/dist/portfolio-item.html",
+     [
+      1536,
+      864
+     ]
+    ],
+    [
+     "package/dist/index.html",
+     [
+      1440,
+      900
+     ]
+    ],
+    [
+     "package/dist/contact.html",
+     [
+      1280,
+      800
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-new-age": {
+   "version": "6.0.7",
+   "integrity": "sha512-8ILdEWuNI1oBzyBtG/S11YGWZDsLxy/v/xtiK4k7swfweU6wky++Uu1PIkUvVr3INKlnqa27Z3ww4R7h0hU4Cw==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/dist/index.html",
+     [
+      1536,
+      864
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-resume": {
+   "version": "7.0.6",
+   "integrity": "sha512-nqY3xc5UBischcbWuIZBvm5TAKqjJALDfEckaiR67bBYwvpzicB2FFhw0HNrUVsahM57sfvQSOiVzR2/7ffgLA==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/dist/index.html",
+     [
+      1920,
+      1080
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-business-casual": {
+   "version": "7.0.9",
+   "integrity": "sha512-F9dZMOLQc9aGcaAtD8KgzAEWknoH89FS0Da67fMECUVLY6GHFCZUjaypGsI9bVmJBdLqFLrewn8IQzTdMOGF9A==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/dist/store.html",
+     [
+      1440,
+      900
+     ]
+    ],
+    [
+     "package/dist/index.html",
+     [
+      1280,
+      800
+     ]
+    ],
+    [
+     "package/dist/products.html",
+     [
+      1920,
+      1080
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-personal": {
+   "version": "1.0.1",
+   "integrity": "sha512-CnnsACLxCu2BUQ6xAO/Jvlj6bbVHX1IBpAD+dJsnZ2zSpTpgLPiEnBjAkIviGVq1Tu8J8fiuNERA2RYvmdPrww==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/dist/contact.html",
+     [
+      1024,
+      1366
+     ]
+    ],
+    [
+     "package/dist/resume.html",
+     [
+      390,
+      844
+     ]
+    ],
+    [
+     "package/dist/projects.html",
+     [
+      1536,
+      864
+     ]
+    ]
+   ]
+  },
+  "black-dashboard": {
+   "version": "1.0.0",
+   "integrity": "sha512-D2PoijLSVhOwv+9ujLxPwW6jtzhzdAOH8MaYs7wFQ2O+va0zyY+RpO+IEhKNCDGyHdGcXxDc7+IohtTapTxrAQ==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/examples/map.html",
+     [
+      1024,
+      1366
+     ]
+    ],
+    [
+     "package/examples/icons.html",
+     [
+      390,
+      844
+     ]
+    ],
+    [
+     "package/examples/dashboard.html",
+     [
+      1536,
+      864
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-landing-page": {
+   "version": "6.0.6",
+   "integrity": "sha512-fS0Z6kV1HDWba4S1YLP+oKkqLkOUFx9FGsCx7W/svXqxilqzjw6gz6LLY22ZNr0UH0tAI5y6S5e2iad0Ux2DZA==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/dist/index.html",
+     [
+      1440,
+      900
+     ]
+    ]
+   ]
+  },
+  "paper-kit-2": {
+   "version": "2.1.0",
+   "integrity": "sha512-IRlEBivZes8PhGWWYQDSn5Z20xIXC+20q5JLkKLG9N40ZmHsKgDBJ8dq7P7SEw+dBAVKQ6GrRvXnDYJiT5YBNQ==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/nucleo-icons-demo.html",
+     [
+      1440,
+      900
+     ]
+    ],
+    [
+     "package/examples/landing.html",
+     [
+      1280,
+      800
+     ]
+    ],
+    [
+     "package/examples/profile.html",
+     [
+      1920,
+      1080
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-one-page-wonder": {
+   "version": "6.0.6",
+   "integrity": "sha512-6zN0k4WihrSyZ8IZA2cNQFQ8V584iYbjkGSW7WA6Tf5RluMI5S1hEJwc6Oh0Lp6rgoST+sIVPI0GUIXuwNRq/w==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/dist/index.html",
+     [
+      1280,
+      800
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-agency": {
+   "version": "7.0.12",
+   "integrity": "sha512-VpdOVgqYq+Yomt72/gZueBuB99wWyqL1rvqaGaqRwHtDMJlXSf9eGfisyQXPx7//z3dnlGHIMzIk2I8CCmtXOQ==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/dist/index.html",
+     [
+      1024,
+      1366
+     ]
+    ]
+   ]
+  },
+  "bulma-templates": {
+   "version": "0.6.0",
+   "integrity": "sha512-LiQCzokI9OvkjQj+M1sVwi4wCatw57KeSWbK41AsohFPNFwkDa5P5Ke+C9w527kUj+tUYjRL5zTYslPTN6dHZw==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/templates/landing.html",
+     [
+      1024,
+      1366
+     ]
+    ],
+    [
+     "package/index.html",
+     [
+      390,
+      844
+     ]
+    ]
+   ]
+  },
+  "material-kit": {
+   "version": "2.0.4",
+   "integrity": "sha512-YtcRcqV0s7iByigCfcoHqtrUgXaicyYyZYikn6cdUuKdPdYvQplOUvUgvzmNTvDPcZXzLt8MUk9YfpWWOGISOQ==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/index.html",
+     [
+      390,
+      844
+     ]
+    ],
+    [
+     "package/examples/profile-page.html",
+     [
+      1536,
+      864
+     ]
+    ],
+    [
+     "package/examples/landing-page.html",
+     [
+      1440,
+      900
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-clean-blog": {
+   "version": "6.0.9",
+   "integrity": "sha512-xbbvk1j++rQjXajEju4TbEs862Fd5nGn/LWQIPIl0ColRSCQwO2uNLQe4u43nB5o4bXEg4IsI9QzfEpNM/kVcQ==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/dist/contact.html",
+     [
+      1536,
+      864
+     ]
+    ],
+    [
+     "package/dist/index.html",
+     [
+      1440,
+      900
+     ]
+    ],
+    [
+     "package/dist/about.html",
+     [
+      1280,
+      800
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-creative": {
+   "version": "7.0.7",
+   "integrity": "sha512-eBv64AUQJZbBbWBIADYqNDFAl/uvel2dFmnkF6ggWE0tw8jzpINZ04yX93/Rj/nWEQzC2UuMu4jLctjUEVUBcQ==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/dist/index.html",
+     [
+      1280,
+      800
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-shop-homepage": {
+   "version": "5.0.6",
+   "integrity": "sha512-B8TNIkJrc0iYCjrfgAolSopz1nek66gmhxkwCKP5zBX0axuF/OGae5z53bupgrlAOw1F4Cs6mkLVcw7K9G1exA==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/dist/index.html",
+     [
+      1920,
+      1080
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-sb-admin": {
+   "version": "7.0.7",
+   "integrity": "sha512-8GcoX/qZLUVOSX+7qWHgnruioIHew6jwcDY6NMjG8sfwHhkBnpPAcUhtqP0ikJE4T0/lMyxvr8zHcmZkN6y/kQ==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/dist/401.html",
+     [
+      1920,
+      1080
+     ]
+    ],
+    [
+     "package/dist/password.html",
+     [
+      1024,
+      1366
+     ]
+    ],
+    [
+     "package/dist/500.html",
+     [
+      390,
+      844
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-coming-soon": {
+   "version": "6.0.7",
+   "integrity": "sha512-iXNbkdMCpmgzByZSXAzBzMXQbsGW4b1mOAmg6cJbG+K8fw9xcUXxal1Hqg8xS7yXGg2gthBb7HizgxGtMtckLw==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/dist/index.html",
+     [
+      1024,
+      1366
+     ]
+    ]
+   ]
+  },
+  "adminator-admin-dashboard": {
+   "version": "4.5.0",
+   "integrity": "sha512-Kohc82yOWMPkpJosMWWaJ5JJ3toTgOPflwHAmfQkpsrY9hA6Q28TuahkgXr65HAlb7ux/wldn3sBNnfmRlBzpQ==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/dist/api-adapters.html",
+     [
+      1536,
+      864
+     ]
+    ],
+    [
+     "package/dist/chat.html",
+     [
+      1440,
+      900
+     ]
+    ],
+    [
+     "package/dist/500.html",
+     [
+      1280,
+      800
+     ]
+    ]
+   ]
+  },
+  "soft-ui-dashboard": {
+   "version": "1.0.1",
+   "integrity": "sha512-cRL8/jseDodYaZFUekr3ZLvKeyxxe5H4r33C3s65ApLE03f8S2P83sc3wYDWEEz2aYt+5vlZLa81ASfQNTQjKg==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/pages/billing.html",
+     [
+      390,
+      844
+     ]
+    ],
+    [
+     "package/pages/dashboard.html",
+     [
+      1536,
+      864
+     ]
+    ],
+    [
+     "package/pages/profile.html",
+     [
+      1440,
+      900
+     ]
+    ]
+   ]
+  },
+  "now-ui-dashboard": {
+   "version": "1.0.1",
+   "integrity": "sha512-ltx+dLZXkWQGvBYjMd5XoViWaUh240p0dxjQwU0CMU7kWlyXunZdF+nyYWSwerbjpndhS+zRvceUq0yYZmuw1g==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/examples/upgrade.html",
+     [
+      1920,
+      1080
+     ]
+    ],
+    [
+     "package/examples/tables.html",
+     [
+      1024,
+      1366
+     ]
+    ],
+    [
+     "package/examples/map.html",
+     [
+      390,
+      844
+     ]
+    ]
+   ]
+  },
+  "soft-ui-design-system": {
+   "version": "1.0.4",
+   "integrity": "sha512-tX86rDIsaW2CscpCEolbqvYMpjZOSHGoTZLFRAV+8HJpYEdbNjeS8BsAUhhs8qDlRnbmCykolVgQqKnKlcfLEQ==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/pages/about-us.html",
+     [
+      1280,
+      800
+     ]
+    ],
+    [
+     "package/sections/navigation/navbars.html",
+     [
+      1920,
+      1080
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-stylish-portfolio": {
+   "version": "6.0.6",
+   "integrity": "sha512-SMYUvwVUme015DgN8iG0M3FJ1Zj2xknNDo92JX5yZaNM782Dk3pYWaoP8Ofy7LLeE/1dOOZ3/mf8PjcOBPRG8Q==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/dist/index.html",
+     [
+      1536,
+      864
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-freelancer": {
+   "version": "7.0.7",
+   "integrity": "sha512-KdqOM+MdbFPwBugLvze3sKGW+XS3t4amtOCOupkGwdoc7CfI+89VwQy7adZgZj4u3cL6pY57XZGYmMCyVFAMLw==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/dist/index.html",
+     [
+      390,
+      844
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-round-about": {
+   "version": "4.1.1",
+   "integrity": "sha512-Yp+rZIewqWrAktL03ZlVgW+O9UMX7YthrLhJkHDGV00Hhc6kJZe+sM5lB6gX21cbqFJAifuWETdoaolY3YmLhg==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/index.html",
+     [
+      1440,
+      900
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-sb-admin-2": {
+   "version": "4.1.4",
+   "integrity": "sha512-Zr0JNu4tRD4EJVDwVLETKWfMniFx4Dy3qAnJ96ucqUqIZ8Ns4/H5a6Y0E44/K5lxO05EBQwi24hPxaLEz+2IhA==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/cards.html",
+     [
+      1536,
+      864
+     ]
+    ],
+    [
+     "package/tables.html",
+     [
+      1440,
+      900
+     ]
+    ],
+    [
+     "package/buttons.html",
+     [
+      1280,
+      800
+     ]
+    ]
+   ]
+  },
+  "material-dashboard": {
+   "version": "3.0.9",
+   "integrity": "sha512-u50oUHYCQMxeeoYXjRzCQvfEOdLI0gqTKpNkMfaLjnwMtnFX2p06ObRuOBwPI4B0c74sr590vWlFSEicuEEQdQ==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/pages/sign-in.html",
+     [
+      1280,
+      800
+     ]
+    ],
+    [
+     "package/index.html",
+     [
+      1920,
+      1080
+     ]
+    ],
+    [
+     "package/pages/dashboard.html",
+     [
+      1024,
+      1366
+     ]
+    ]
+   ]
+  },
+  "gentelella": {
+   "version": "4.2.2",
+   "integrity": "sha512-nsYlbZJWUWbXAeD5V0QK2TCbi21pzfrw9XTiZBuCfvKaYKmDdag8yRJuqSjnfvX92qeweq5glme2JL0CV478pQ==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/dist/production/chartjs.html",
+     [
+      1920,
+      1080
+     ]
+    ],
+    [
+     "package/dist/production/order_detail.html",
+     [
+      1024,
+      1366
+     ]
+    ],
+    [
+     "package/dist/production/coming_soon.html",
+     [
+      390,
+      844
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-grayscale": {
+   "version": "7.0.6",
+   "integrity": "sha512-E1bKuLgDPQmPase6PYsgLgsuCagZKYBd80H4okhR6/a3JW83nWJkMgG4WZ+db9RrNHxmVMCLxt40CBCd9Yd25A==",
+   "license": "MIT",
+   "final": true,
+   "pages": [
+    [
+     "package/dist/index.html",
+     [
+      390,
+      844
+     ]
+    ]
+   ]
+  },
+  "startbootstrap-heroic-features": {
+   "version": "5.0.6",
+   "integrity": "sha512-kdfxTa39LkPATbYkFZ3DKYkSolcmgYRwk8tt8OkYoOWzZ0i3UTQrNTz/C6bsEWRM5U/lMgHCJEDgNdiPcnzuLA==",
+   "license": "MIT",
+   "final": false,
+   "pages": [
+    [
+     "package/dist/index.html",
+     [
+      1536,
+      864
+     ]
+    ]
+   ]
+  }
+ }
+}

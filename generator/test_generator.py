@@ -1743,10 +1743,6 @@ class RoundTripTest(unittest.TestCase):
             html, report = build(design, None, "Round trip", holdout=True, browser=browser,
                                  log=lambda *_: None)
             again, _ = build(design, None, "Round trip", holdout=True, browser=browser, log=lambda *_: None)
-            small = Path(tmp) / "small.png"
-            Image.new("RGB", (1280, 720)).save(small)
-            with self.assertRaisesRegex(ValueError, "1280x720"):
-                build(small, None, browser=browser, log=lambda *_: None)
         self.assertLess(report["score"]["mae"], 4.0)
         self.assertLess(report["score"]["raster_coverage"], 0.05)
         for word in ("Dashboard", "Weekly", "Progress", "Lessons", "Continue", "learning"):
@@ -1757,6 +1753,34 @@ class RoundTripTest(unittest.TestCase):
         self.assertEqual(html, again)
         self.assertIn("engine test artifact", html)
         self.assertIn('name="robots" content="noindex"', html)
+
+    def test_any_picture_size(self):
+        """A page is as large as its picture: narrow and tall, wide and low, or blank."""
+        from PIL import Image
+
+        from build import build
+        from render import Browser
+
+        page = self.PAGE.format(fonts=emit.font_faces([400, 700]))
+        with tempfile.TemporaryDirectory() as tmp, Browser() as browser:
+            design = Path(tmp) / "design.png"
+            for size in ((1000, 1500), (1700, 500)):
+                with self.subTest(size=size):
+                    browser.resize(size)
+                    browser.load(page.replace("width:1536px;height:864px",
+                                              f"width:{size[0]}px;height:{size[1]}px"))
+                    Image.fromarray(browser.capture()).save(design)
+                    out = Path(tmp) / "out"
+                    html, report = build(design, out, browser=browser, log=lambda *_: None)
+                    with Image.open(out / "render.png") as render:
+                        self.assertEqual(render.size, size)
+                    self.assertEqual(report["score"]["viewport"], f"{size[0]}x{size[1]}@1x")
+                    self.assertLess(report["score"]["mae"], 4.0)
+                    self.assertIn("Lessons", html)
+            Image.new("RGB", (300, 200), "white").save(design)
+            html, report = build(design, None, browser=browser, log=lambda *_: None)
+            self.assertEqual(report["score"]["mae"], 0)
+            self.assertEqual(report["text_refine_history"], [0.0] * 4)
 
     def test_pictures_settle_after_they_grow(self):
         """A wide photo fades out behind a row of cards (as on the Student page).
