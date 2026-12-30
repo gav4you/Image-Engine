@@ -55,6 +55,8 @@ def labelled(name, folder=HERE / "labels"):
     for kind in ("words", "boxes", "pictures"):
         truth[kind + "_known"] = kind in truth
         truth.setdefault(kind, [])
+    for w in truth["words"]:                  # the page's dashes and quotes are read like this too
+        w["text"] = scene.plain(w["text"])
     return truth
 
 
@@ -170,7 +172,8 @@ def summary(results, title, wanted, reader=None):
         out += [f"**{len(crashed)} crashed** and count as all wrong, but add no faults: {', '.join(crashed)}.", ""]
     if lost:
         out += [f"**NOT COMPLETE: {len(lost)} of {len(wanted)} pages have no result**: {', '.join(lost)}.", ""]
-    old = [r["name"] for r in results if reader and (r.get("reader"), r.get("score")) != (reader, version())]
+    old = [r["name"] for r in results if reader and ((r.get("reader"), r.get("score")) != (reader, version())
+                                                      or not r.get("crashed") and "seen_without" not in r)]
     if old:
         out += [f"**NOT ONE RUN: {len(old)} pages were judged with another reader or another score**: {', '.join(old)}. "
                 "Judge them again with --rescore.", ""]

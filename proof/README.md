@@ -71,19 +71,19 @@ website are not at a fixed version, so that can happen. After a wanted change:
 
 ## Where it stands (30 December 2026)
 
-"Now" is the generator at c4bbe7c, with its text fix, text-reader and new way to find boxes. The
+"Now" is the generator at c323a19, with its text fixes, text-reader and new way to find boxes. The
 two columns before it are the generator at 005836d, without them.
 
 | | Before, Tesseract | Before, PP-OCRv6 | Now |
 |---|---|---|---|
-| **29 practice pages:** words right, of 1949 | 1571 (80.6%) | 1771 (90.9%) | 1877 (96.3%) |
+| **29 practice pages:** words right, of 1951 | 1571 (80.5%) | 1771 (90.8%) | 1886 (96.7%) |
 | Boxes right, of 300 | 165 (55.0%) | 183 (61.0%) | 264 (88.0%) |
-| Pictures right, of 255 | 230 (90.2%) | 226 (88.6%) | 234 (91.8%) |
-| Faults, and how many can be seen | 766, 369 | 525, 336 | 284, 203 |
+| Pictures right, of 255 | 230 (90.2%) | 225 (88.2%) | 234 (91.8%) |
+| Faults, and how many can be seen | 776, 390 | 536, 358 | 279, 209 |
 | Pages without a fault | 0 | 1 | 2 |
-| **Four DorShav designs:** words right, of 783 | 692 (88.4%) | 723 (92.3%) | 761 (97.2%) |
+| **Four DorShav designs:** words right, of 783 | 692 (88.4%) | 723 (92.3%) | 763 (97.4%) |
 | Boxes right, of 120 | 65 (54.2%) | 63 (52.5%) | 105 (87.5%) |
-| Faults, and how many can be seen | 249, 155 | 213, 136 | 129, 107 |
+| Faults, and how many can be seen | 250, 157 | 213, 137 | 129, 107 |
 
 No page crashed, and none of these builds has touch-ups. Of the faults that can be seen on the
 practice pages, 119 are blemishes: lost lines, cut shadows and damaged places in photos. The text and
@@ -105,7 +105,13 @@ with these.
   typefaces, it finds 95%. It doesn't find letters that melt together ("burn" as "bum"), O for 0,
   I for l, or capitals for small letters of the same shape, and now and then it marks a crowded
   letter that is fine. A page that passes can still have a wrong small letter or digit.
-- Small marks along the outline of one box count once, however many there are.
+- Small marks along the outline of one box count once, however many there are. So do lines at one
+  height with short gaps between them and no boxes around them, such as underlines below three tabs.
+- `patch` misses most small images laid over a mistake: those thinner than 5 pixels, those that change
+  fewer than 30, and those in a real picture. The count without touch-ups finds them, but only
+  when the build lists them, so an engine that keeps them to itself looks better than it is.
+- A dot of up to 4 pixels, such as "·", is checked for its place, size and colour, not for its shape.
+- A CSS line laid over a border that is wrong underneath counts as mended in both counts.
 - Where a box is lost, a very faint patch inside it counts as part of the lost box.
 - A thin line through a word (2 pixels) is missed; a thicker one is found.
 - A word that is evenly bolder or thinner than in the design is not a fault yet.
