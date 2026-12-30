@@ -92,9 +92,10 @@ SHARED = 3         # and how many letters they must share to tell
 LONGEST = 100      # lines of a weight that are all compared with each other
 FINE = 4           # places per pixel at which a letter is looked for (`place`)
 REACH = 0.45       # em; how far from its pen
-STRETCH = 0.3      # share of a letter's ink that a gap a tenth of an em off must win
-WIDER = (1.0, 0.65, 0.75, 0.87, 1.15, 1.3, 1.5)   # widths of a letter that are tried
-WIDER_COST = 0.1   # and what another one than the font's must win, as a share of its ink
+STRETCH = 0.2      # share of a letter's ink that a gap a tenth of an em off must win
+WIDER = (1.0, 0.65, 0.75, 0.87, 1.15, 1.3, 1.5)   # widths of a letter that are tried, the last for these only
+ROUND = "CDGOQ"
+WIDER_COST = 0.15  # and what another one than the font's must win, as a share of its ink
 CLAIM = 0.05       # em; what a letter may claim beyond the place where it touches the next
 BLANK = 0.35       # px of ink; a column with less is a gap between letters
 ASIDE = 0.02       # and the same for the word's first letter
@@ -250,7 +251,8 @@ def place(word, maps, face):
             at = np.round((s.pen + gx - x0) * FINE + (plain.shape[1] - w) / 2).astype(int) + steps
             # The squared error that drawing the glyph there takes away.
             gain = 2 * cv2.matchTemplate(seen, ink, cv2.TM_CCORR).max(axis=0) / FINE - (ink ** 2).sum() / FINE
-            each.append(gain[np.clip(at, 0, len(gain) - 1)] - (WIDER_COST * full if wide != 1 else 0))
+            costs = np.inf if wide == WIDER[-1] and s.char not in ROUND else WIDER_COST if wide != 1 else 0
+            each.append(gain[np.clip(at, 0, len(gain) - 1)] - costs * full)
         gains.append(np.max(each, axis=0))
         wides.append(np.argmax(each, axis=0))
         inks.append(full)
