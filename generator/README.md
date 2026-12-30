@@ -621,6 +621,13 @@ designs). Most of the 28 boxes still wrong with touch-ups (19) are inside a
 picture. All these pages were used to
 find and tune the rules, so they are no holdout.
 
+A follow-up looked at the six boxes still wrong on the four designs and fixed
+four: 118 of 120 are right now, with and without touch-ups. The two left are
+white cards on white, whose edge is partly not there in the picture. On the
+other pages boxes, words and pictures stay the same, and the faults that can be
+seen go from 57 to 56, 43 to 44 and 58 to 58 (without touch-ups from 153 to
+153, 81 to 81 and 127 to 126).
+
 Teacher's hero photo stopped at y=306, but its soft lower edge runs under
 the row of tiles to y≈363, and the page colour showed there as a white band.
 Growing the photo lowered Teacher's MAE by 0.457 and the other pages' by
