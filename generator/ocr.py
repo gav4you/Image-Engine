@@ -17,7 +17,7 @@ such as "·" to the word before. `read_pp` splits its lines at spaces and
 separators using per-character boxes and snaps each word to its glyphs. The
 reader is chosen per build.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -647,7 +647,9 @@ def marks(found, kept):
         wide, high = x1 - x0, y1 - y0
         if (max(wide, high) <= 0.6 * tall and abs(wide - high) <= max(1, 0.3 * tall) if w.text in "•·"
                 else 0.3 * tall <= high <= 1.1 * tall and wide < high):
-            out.append(w)
+            # A doubtful bullet as small as a middle dot is one: they are read alike.
+            doubtful = w.text == "•" and w.conf < 90 and max(wide, high) <= 0.27 * tall
+            out.append(replace(w, text="·") if doubtful else w)
     return out
 
 

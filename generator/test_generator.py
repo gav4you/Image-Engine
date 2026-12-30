@@ -960,8 +960,9 @@ class TextTests(unittest.TestCase):
 
     def test_sure_text_reader_words_are_kept(self):
         word = ocr.Word("AM", 99.0, (0, 0, 9, 9), "textreader")
-        self.assertTrue(textfit.trusted(word))
-        for change in (dict(text="Q"), dict(text="+12%"), dict(conf=80.0), dict(variant="gray")):
+        for sure in (word, replace(word, text="+12%")):
+            self.assertTrue(textfit.trusted(sure))
+        for change in (dict(text="Q"), dict(conf=80.0), dict(variant="gray")):
             self.assertFalse(textfit.trusted(replace(word, **change)))
 
     def test_words_of_another_weight_say_so(self):
@@ -1199,6 +1200,12 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(kept("•", (46, 23, 50, 27), left, right), 1)        # at the foot of the line
         self.assertEqual(kept("•", (46, 28, 50, 32), left, right), 0)
 
+    def test_a_doubtful_bullet_as_small_as_a_middle_dot_is_one(self):
+        words = [ocr.Word("Word", 99.0, b, "textreader") for b in ((0, 10, 40, 26), (56, 10, 96, 26))]
+        for conf, wide, text in ((73.0, 3, "·"), (73.0, 6, "•"), (99.0, 3, "•")):
+            (dot,) = ocr.marks([ocr.Word("•", conf, (46, 16, 46 + wide, 16 + wide), "textreader"), *words], words)
+            self.assertEqual(dot.text, text)
+
     def test_a_mark_joins_the_line_of_its_words(self):
         words = [self.word(t, b) for t, b in (("Pro", (0, 10, 30, 24)), ("·", (35, 17, 37, 19)),
                                               ("Business", (42, 10, 100, 24)))]
@@ -1260,6 +1267,8 @@ class ReaderTests(unittest.TestCase):
         for texts, left in ((("7", "", ""), 2), (("", "→", ""), 1)):
             engine = mock.Mock(**dict(zip(("recognize", "second", "third"), map(recogniser, texts))))
             self.assertEqual(len(again.without_icons(self.badge("7"), words, engine)), left)
+            doubtful = [replace(words[0], conf=80.0), words[1]]
+            self.assertEqual(len(again.without_icons(self.badge("7"), doubtful, engine)), 1)
 
     @unittest.skipUnless(ocr.tr_available(), "needs text-reader")
     def test_a_number_in_a_badge_is_read(self):
