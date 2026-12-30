@@ -295,8 +295,9 @@ def group_lines(words):
             lh = max(w.ink[3] - w.ink[1] for w in line.words)
             overlap = min(y1, ly1) - max(y0, ly0)
             gap = x0 - last.ink[2]
-            if (overlap >= 0.5 * min(hgt, ly1 - ly0) and -2 <= gap <= 0.75 * max(hgt, lh)
-                    and 0.45 <= hgt / max(lh, 1) <= 2.2):
+            # A dash is as low as its stroke, whatever the size of its line.
+            level = 0.45 <= hgt / max(lh, 1) <= 2.2 or word.text in DASHES | {"="} and hgt < lh
+            if overlap >= 0.5 * min(hgt, ly1 - ly0) and -2 <= gap <= 0.75 * max(hgt, lh) and level:
                 if best is None or gap < best[0]:
                     best = (gap, line)
         if best:
@@ -563,9 +564,46 @@ def split_word(text, box):
     def place(a, b):
         return (x0 + a / n * (x1 - x0), y0, x0 + b / n * (x1 - x0), y1)
 
-    cut = "[" + re.escape("".join(sorted(SEPARATORS))) + "]"
-    parts = [(m.group(), place(*m.span())) for m in re.finditer(cut.replace("[", "[^", 1) + "+", text)]
-    return parts, [place(*m.span()) for m in re.finditer(cut, text)]
+    if SIGN.fullmatch(text):
+        return [(text, box)], []
+    # "<5" and "x>=5" are one word, unlike "Home>Charts" and the chevron in "24>".
+    kept = {i for m in re.finditer(r"[<>]=?(?=[-+.$€£]?\d)", text) for i in range(*m.span())}
+    marks = [i for i, c in enumerate(text) if c in SEPARATORS and i not in kept]
+    ends = [-1, *marks, n]
+    parts = [(text[a + 1:b], place(a + 1, b)) for a, b in zip(ends, ends[1:]) if b > a + 1]
+    return parts, [place(i, i + 1) for i in marks]
+
+
+# Signs that a reader gives as words of their own, and that change what a number says.
+DASHES = frozenset("-–—−")
+SIGN = re.compile(r"[<>]=?|[=≤≥≠≈±×|]|[-–—−]")
+
+
+def signs(found, kept):
+    """The lone signs among `found` that belong to the text, given the words `kept`.
+
+    "p < 0.05" without its "<" says something else. The same marks are also
+    icons and dividers: a chevron after "24", a bar between two labels. So a
+    comparison counts before a number, a bar between two numbers, and a dash
+    between any two words. The reader is less sure of a lone "<" (0.86 on
+    clean print), so that may be as doubtful as a short word.
+    """
+    out = []
+    for w in found:
+        if not SIGN.fullmatch(w.text) or w.conf < (75 if w.text[0] in "<>" else 90):
+            continue
+        x0, y0, x1, y1 = w.box
+        middle = (y0 + y1) / 2
+        line = [k for k in kept if k.box[1] < middle < k.box[3]]
+        before = [k for k in line if 0 <= x0 - k.box[2] <= 1.5 * (k.box[3] - k.box[1])]
+        after = [k for k in line if 0 <= k.box[0] - x1 <= 1.5 * (k.box[3] - k.box[1])]
+        before = max(before, key=lambda k: k.box[2]).text if before else ""
+        after = min(after, key=lambda k: k.box[0]).text if after else ""
+        number = re.match(r"[-+.$€£(]*\d", after)
+        if (before and after if w.text in DASHES
+                else number and re.search(r"\d\W*$", before) if w.text == "|" else number):
+            out.append(w)
+    return out
 
 
 def cut(source, box):
@@ -674,4 +712,4 @@ def read_tr(source):
              for text, score, _, tight, light in tr_words(source) if tight is not None]
     kept = keep_best([w for w in found if len(w.text) > 2 or w.conf >= 75])
     symbols = [w for w in found if w.text in SYMBOL_WORDS | {"/"} and w.conf >= 90]
-    return kept + [w for w in symbols if between_words(w, kept, sides=1)]
+    return kept + [w for w in symbols if between_words(w, kept, sides=1)] + signs(found, kept)

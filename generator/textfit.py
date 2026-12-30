@@ -20,6 +20,7 @@ import re
 import cv2
 import numpy as np
 
+import ocr
 from emit import NARROW, Text, face_weight, font_faces
 
 WEIGHTS = (400, 500, 600, 700, 800, 900)
@@ -253,8 +254,12 @@ def trusted(word):
     without its digits running into each other, and a picture of the right
     number is better than live text that is hard to read.
     """
-    return (word.variant == "textreader" and word.conf >= 95 and len(word.text) >= 2
-            and word.text[0] not in "+-\u2212")
+    if word.variant != "textreader" or word.conf < 95:
+        return False
+    # `ocr.signs` lets these through only beside a number.
+    if ocr.SIGN.fullmatch(word.text) and word.text not in ocr.DASHES:
+        return True
+    return len(word.text) >= 2 and word.text[0] not in "+-\u2212"
 
 
 def verify_words(browser, metrics, source, words, strong=0.45, weak=0.15):
@@ -454,7 +459,7 @@ def refine(browser, make_html, source, texts, metrics):
         [(0, 0, s, 0) for s in (0.96, 0.98, 1.02, 1.04)] + [(0, 0, 1, d) for d in (-0.3, 0.3)],
         [(dx, 0, 1, 0) for dx in (-0.5, 0.5)],
     ]
-    history = [float(base.mean())]
+    history = [float(base.mean()) if len(base) else 0.0]
     for variants in rounds:
         best = base.copy()
         choice = [None] * len(texts)
@@ -472,7 +477,7 @@ def refine(browser, make_html, source, texts, metrics):
             if v is not None:
                 apply(t, v)
         base = local_errors(browser.render(make_html(texts)), source, texts)
-        history.append(float(base.mean()))
+        history.append(float(base.mean()) if len(base) else 0.0)
     return texts, history
 
 

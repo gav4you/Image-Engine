@@ -9,7 +9,8 @@ reference images are only read.
 
 Status: **built, static-validated (unit tests) and browser-rendered.** Not
 owner-reviewed, owner-approved or production-authorized. The output is a
-pixel-faithful static page at 1536×864, not a responsive layout.
+pixel-faithful static page at 1536×864, not a responsive layout. A picture of
+another size is refused.
 
 ## Run it
 
@@ -65,7 +66,9 @@ drawing it in the same headless Chrome that scores the page.
    snapped to the glyphs in it. Over a photograph the usual ink level can
    take in sky or stone, so stricter levels are tried until the ink is as
    wide as the reader's box. A doubtful reading of one or two characters
-   is an icon and is left out. With `--reader tesseract`, Tesseract runs on
+   is an icon and is left out. A sign beside a number belongs to the text
+   ("<5", "p < 0.05", "0.5 - 1.5", "8 | 3"), and so does a dash between two
+   words. The same marks elsewhere are icons and dividers. With `--reader tesseract`, Tesseract runs on
    the picture at 2× scale in grey and in inverted grey, and adaptive-Otsu
    and Sauvola passes add only confident words of four letters or more. With
    `--reader ppocr`, PP-OCRv6 reads the lines instead. Its per-character boxes split each line into
@@ -173,14 +176,20 @@ drawing it in the same headless Chrome that scores the page.
    text stays live DOM text. Large characters (12px or more) count even
    when they appear only once.
 
-   A rebuilt glyph must still be its character. It is rejected, and the
+   A traced glyph is checked against its character. It is rejected, and the
    character keeps IESans, when it overlaps the IESans glyph by less than
    0.35 (intersection over union), has a different number of parts or too
    few holes, has less than 0.35 of or more than twice its area, lies more
    than 1.5px (4% of the size in large text) above or below its baseline, or
-   if a digit's holes and shape fit another digit better. Where two or three
+   if a digit's holes and shape fit another digit better. Digits are
+   held to more, because a misread number drawn like the picture would look
+   right: the holes of every digit must sit where that digit has them, and a
+   "2", "3", "4" or "5" must have its ink on the right side. Tried with each
+   digit drawn as each other one, in IESans and 14 other fonts, none gets
+   through. Letters have no such proof: a misread letter can still be drawn
+   like the one in the picture. Where two or three
    samples disagree (median registered error above 0.02), the first that is
-   sound is used alone. A hanging "J" can put a whole line's baseline too
+   sound is used alone, or IESans if they are digits. A hanging "J" can put a whole line's baseline too
    low, so the baseline is judged against the face's other letters. Without
    the checks, in Teacher's
    "24" the picture's letters sit closer together than the page's, so the
@@ -286,8 +295,8 @@ references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 | Page | Kind | MAE | Raster coverage | Text recall | Matched text area | Text offset | Text colour ΔE00 | DOM text chars |
 |---|---|---|---|---|---|---|---|---|
 | Student `21320(7).webp` | generated | **3.961** | 28.9% | **91.8%** | 96.1% | **0.47 px** | **2.15** | 969 |
-| Teacher `21325(7).webp` | generated | **4.489** | 31.1% | **95.9%** | 98.2% | **0.64 px** | **2.20** | 1213 |
-| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.534** | 31.9% | **96.5%** | 95.6% | **0.38 px** | **1.85** | 896 |
+| Teacher `21325(7).webp` | generated | **4.474** | 31.1% | **95.1%** | 99.0% | **0.68 px** | **2.26** | 1216 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.628** | 31.0% | **96.5%** | 97.5% | **0.49 px** | **1.86** | 897 |
 | Staff `21327(1).webp` | engine test artifact (holdout) | **4.420** | 35.4% | **94.8%** | 95.9% | **0.46 px** | **2.14** | 1330 |
 | Student v25 | hand-made prototype | 19.535 | 7.3% | 48.0% | 93.7% | 14.12 px | 4.60 | 1081 |
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.1% | 94.4% | 13.44 px | 5.10 | 1284 |
@@ -304,8 +313,9 @@ and about 5 ΔE00 off. Matched text area hardly separates the pages
 (94–99%): it counts a word as matched anywhere within 154 px, and the
 prototypes carry nearly the same words in roughly the same places.
 
-The CI run on the hosted ubuntu-24.04 runner uses the same Chrome build
-(158.0.8127.88), Tesseract and Python packages, with Python 3.12. Since the
+The CI runs described here, on the hosted ubuntu-24.04 runner, used the same
+Chrome build as the local runs of their time (158.0.8127.88), Tesseract and
+Python packages, with Python 3.12. Since the
 text rendering was pinned (b870b65), its generated pages have scored exactly
 as local ones. Its prototype scores were 19.531 and 26.222.
 
@@ -378,7 +388,8 @@ not read, or were read and then dropped.
 | text-reader instead of Tesseract | 4.199 | 4.809 | 3.750 | 4.878 |
 | Learned character widths | 4.069 | 4.649 | 3.620 | 4.858 |
 | Tighter ink boxes over photos, two weights in a line | 4.039 / 92.3% | 4.653 / 95.9% | 3.582 / 96.5% | 4.633 / 91.4% |
-| Narrow faces, typefaces told apart, sharper tracing, new glyph checks | **3.961** / 91.8% | **4.489** / 95.9% | **3.534** / 96.5% | **4.420** / 94.8% |
+| Narrow faces, typefaces told apart, sharper tracing, new glyph checks | **3.961** / 91.8% | 4.489 / 95.9% | **3.534** / 96.5% | **4.420** / 94.8% |
+| Signs and dashes beside words are text, harder checks on digits | **3.961** / 91.8% | **4.474** / 95.1% | 3.628 / 96.5% | **4.420** / 94.8% |
 
 Each cell is MAE / text recall. The start row's recall is rescored with the
 in-line "&" counted, which changes it by up to 0.3 points from the table at
@@ -592,23 +603,24 @@ text-reader is also slower: 22–36 s a page on two threads, against
 
 ### Pages other than DorShav
 
-Measured 2026-12-30 with the checks of #7, which look at every word of the
+Measured 2026-12-30 with the checks of #7 (not part of this branch), which look at every word of the
 built page: it must be live text with the right letters, in its place and
 drawn like the design's. "Before" is the generator without this change,
 read with PP-OCRv6, its better reader on these pages.
 
 | Pages | Words right before | Words right now |
 |---|---|---|
-| 29 practice pages from open-source templates | 1671 of 1945 (85.9%) | **1812 of 1945 (93.2%)** |
-| 7 bourbon-shop pages with serif lettering | 754 of 1137 (66.3%) | **960 of 1137 (84.4%)** |
+| 29 practice pages from open-source templates | 1671 of 1945 (85.9%) | **1815 of 1945 (93.3%)** |
+| 7 bourbon-shop pages with serif lettering | 754 of 1137 (66.3%) | **959 of 1137 (84.3%)** |
 
 On the 29 pages the misread words fell from 26 to 2, words left in the
-picture from 74 to 32, and badly drawn ones from 127 to 56. Two pages have
+picture from 74 to 28, and badly drawn ones from 127 to 59. Two pages have
 one right word fewer than before. The two digits still marked are right:
 one is a false alarm, and a stray bar crosses the other. On the 7 pages
-badly drawn words fell from 343 to about 140, still the largest fault.
+badly drawn words fell from 343 to 145, still the largest fault.
 These pages were used to find and tune the fixes, so they don't show how
-the generator does on designs it has never seen.
+the generator does on designs it has never seen. Seven more pages of the
+bourbon shops, and 30 of the templates, are kept unseen for that.
 
 ### PP-OCRv6 as the build's reader
 
@@ -676,6 +688,13 @@ Faults that change what the page says:
   `--reader tesseract` still reads icons as words ("all" from Staff's bar
   chart, "38K" for "⌘K") and `--reader ppocr` still reads "(3)" as
   "(ε)" and joins "StudentsModule".
+- **A misread letter can be hidden.** It is drawn like the letter in the
+  picture where the two have the same parts and holes, so the page looks
+  right and its text is wrong. Digits are checked harder (see step 7).
+- **Two digits far apart can be read as one number**: "7 9" in very small
+  print came out as "79". That is text-reader's reading.
+- **A doubtful sign is not live text.** Under 75% sure for "<" and ">", or 90%
+  for the others, it stays in the picture, and copied text lacks it.
 - **One number is not live text.** Staff's large "+12%" stays in the
   picture. Its "+" is far smaller than IESans's, and as live text its digits
   ran into each other.
@@ -685,7 +704,8 @@ Faults of lettering:
 - **Spacing slips inside a word** where the design's letters fit IESans
   worst: Teacher's "Grading" in the sidebar has a gap after the "G", and the
   letters of Staff's "Operations" heading are set too wide.
-- **Neighbouring labels can get different weights.** Each piece of text is
+- **Neighbouring labels can get different weights**, and lines of one font
+  too: plain Liberation Sans comes out partly at 400 and partly at 500. Each piece of text is
   weighed on its own, so in Staff's "Staff Operations • Support • Coordinate
   • Deliver" the third is bolder than the others.
 - **Serif lettering is the weakest.** On the bourbon-shop pages about one word

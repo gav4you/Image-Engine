@@ -170,11 +170,11 @@ class Face:
     def __init__(self, weight, data=None):
         self.weight = weight
         self.data = data or (emit.FONTS / f"IESans-{weight}.woff2").read_bytes()
-        self.font = TTFont(io.BytesIO(self.data))
+        self.font = TTFont(io.BytesIO(self.data), recalcTimestamp=False)
         self.upem = self.font["head"].unitsPerEm
         self.cmap = self.font.getBestCmap()
         flat = io.BytesIO()
-        plain = TTFont(io.BytesIO(self.data))
+        plain = TTFont(io.BytesIO(self.data), recalcTimestamp=False)
         plain.flavor = None
         plain.save(flat)
         self.ttf = flat.getvalue()
@@ -492,7 +492,7 @@ def aligned(region, coverage, reach):
     return cv2.warpAffine(region.astype(np.float32), move, (region.shape[1], region.shape[0])), dy - reach
 
 
-def glyph_mask(t, region, up=2, level=LEVELS[0]):
+def glyph_mask(t, region, up=2, level=LEVELS[0], trim=True):
     """The template's ink at `level` that belongs to the glyph on `region`, `up` times finer.
 
     What lies more than FAR cells outside the box around `region` (the IESans
@@ -501,7 +501,8 @@ def glyph_mask(t, region, up=2, level=LEVELS[0]):
     its hook. Then a part with less than SHARE of its area on `region`
     is a neighbour's ink, often a sliver the claim window cut off, and is
     dropped, as are specks under SPECK of the largest part.
-    Returns the mask and `region` at the same scale.
+    Returns the mask and `region` at the same scale. Without `trim` nothing
+    is cut, so a "4" keeps its hole beside the narrow box of a "1".
     """
     big = cv2.resize(t.coverage.astype(np.float32), None, fx=up, fy=up, interpolation=cv2.INTER_CUBIC)
     sup = cv2.resize(t.support.astype(np.float32), None, fx=up, fy=up, interpolation=cv2.INTER_LINEAR)
@@ -512,7 +513,8 @@ def glyph_mask(t, region, up=2, level=LEVELS[0]):
     if len(ys):
         below = FAR + (HANG if t.char in HANGS else 0)
         near[max(ys.min() - FAR, 0):ys.max() + below + 1, max(xs.min() - FAR, 0):xs.max() + FAR + 1] = 1
-    mask &= near
+    if trim:
+        mask &= near
     n, lab = cv2.connectedComponents(mask, connectivity=8)
     area = np.bincount(lab.ravel(), minlength=n)
     on = np.bincount(lab[reg].ravel(), minlength=n)
@@ -561,6 +563,32 @@ def hole_heights(mask):
     speck = 0.01 * mask.sum()
     return sorted((ys[-1] + 1.5 - centres[i][1] + 0.5) / len(ys) for i in range(1, n)
                   if i != labels[0, 0] and stats[i][cv2.CC_STAT_AREA] > speck)
+
+
+HOLES = {"0": (0.42, 0.58), "4": (0.3, 0.65), "6": (0.15, 0.4), "9": (0.6, 0.85)}   # where a digit's one hole sits
+
+
+def another_digit(char, mask):
+    """Whether the holes of a traced digit are those of another digit.
+
+    This holds in every typeface: an "8" has two, a "6" has one low down, a
+    "9" one high up, a "0" one in the middle, and a "5" has none. A "4", whose
+    hole can be open, stands on a foot right of its middle. Above its waist a
+    "2" or "3" has its ink on the right, and a "5" on the left.
+    """
+    holes = hole_heights(mask)
+    if char in "2345" and mask.any():
+        ys, xs = np.nonzero(mask)
+        down = (ys - ys.min()) / max(ys.max() - ys.min(), 1)
+        across = (xs - xs.min()) / max(xs.max() - xs.min(), 1)
+        band = down > 0.92 if char == "4" else (down > 0.25) & (down < 0.38)
+        lies = across[band].mean() if band.any() else 0.5
+        if lies > 0.45 if char == "5" else lies < 0.55:
+            return True
+    if char in HOLES:
+        low, high = HOLES[char]
+        return not (len(holes) == 1 and low < holes[0] < high or char == "4" and not holes)
+    return char in DIGITS and len(holes) != (2 if char == "8" else 0)
 
 
 def turned_into(char, mask, region, face, origin):
@@ -657,7 +685,8 @@ def outline(t, face, drift=0.0):
     how many cells down the face's letters lie as a rule (`drift_of`).
     """
     stock = face.coverage(t.char, t.origin, t.coverage.shape)
-    for lay in (aligned, rescaled):
+    # Resized, a "9" can lie on a "6". A wrong digit is worse than a plain one.
+    for lay in (aligned,) if t.char in DIGITS else (aligned, rescaled):
         for coverage in (t.coverage, t.plain):
             if coverage is not None:
                 one = replace(t, coverage=coverage)
@@ -709,6 +738,8 @@ def traced(t, face, stock, region, down, drift):
     for level in LEVELS:
         mask, reg = glyph_mask(t, region, level=level)
         if (not sound(mask, reg, t.char) or off_baseline(t, face, stock, mask, down, drift)
+                or another_digit(t.char, mask)
+                or another_digit(t.char, glyph_mask(t, region, level=level, trim=False)[0])
                 or turned_into(t.char, mask, region, face, t.origin)):
             continue
         contours = trace(t, region, level=level)
@@ -726,7 +757,7 @@ def contour_area(contours):
 
 def build_font(face, outlines):
     """IESans with the given outlines (char -> contours), hinting removed, renamed."""
-    font = TTFont(io.BytesIO(face.data))
+    font = TTFont(io.BytesIO(face.data), recalcTimestamp=False)
     glyf = font["glyf"]
     for char, contours in outlines.items():
         name = face.cmap[ord(char)]
@@ -836,7 +867,7 @@ def fitted_fonts(weights, widths, narrow=()):
             widths_k = widths
         else:
             continue
-        font = TTFont(io.BytesIO(face.data))
+        font = TTFont(io.BytesIO(face.data), recalcTimestamp=False)
         glyphs, new = font.getGlyphSet(), {}
         for char, ratio in widths_k.items():
             name = face.cmap.get(ord(char))
@@ -883,8 +914,10 @@ def rebuild(browser, html, source, plate, fitted=None):
         # Two or three samples that disagree (a misread, or a letter far
         # from its pen) average into a double image, and are too few for
         # the outlier test in `register` to pick out the odd one. Then the
-        # first of them that is a sound letter by itself stands for all.
-        drawn = (outline(one, faces[t.weight], drift[t.weight]) for one in t.singles or [t])
+        # first of them that is a sound letter by itself stands for all. Not
+        # for a digit: one of the samples may show another number.
+        some = [] if t.singles and t.char in DIGITS else t.singles or [t]
+        drawn = (outline(one, faces[t.weight], drift[t.weight]) for one in some)
         contours = next(filter(None, drawn), None)
         if contours:
             outlines[t.weight][t.char] = contours

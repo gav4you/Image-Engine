@@ -4,7 +4,7 @@ The unit tests use synthetic images and need numpy, OpenCV, SciPy, Pillow and
 fontTools.
 The round-trip test renders a small known page in headless Chrome, feeds the
 screenshot to the generator and checks the rebuilt page; it is skipped when no
-browser or Tesseract is available.
+browser, Tesseract or text-reader is available.
 
     python -m unittest discover -s generator -v
 """
@@ -638,6 +638,27 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(marks, [(50, 0, 60, 20)])
         self.assertEqual(ocr.split_word("4:00", (0, 0, 40, 20)), ([("4:00", (0, 0, 40, 20))], []))
 
+    def test_split_word_keeps_a_sign_with_its_number(self):
+        box = (0, 0, 40, 20)
+        for whole in ("<5", ">=5", "x<0.05", "<", "<=", "|", "-", "−"):
+            self.assertEqual(ocr.split_word(whole, box), ([(whole, box)], []))
+        self.assertEqual([p for p, _ in ocr.split_word("Home>Charts", box)[0]], ["Home", "Charts"])
+        self.assertEqual([p for p, _ in ocr.split_word("24›", box)[0]], ["24"])
+
+    def test_signs_beside_numbers_are_text_and_dividers_are_not(self):
+        def kept(*texts):
+            words = [ocr.Word(t, 99.0, (60 * i, 0, 60 * i + 50, 20), "textreader") for i, t in enumerate(texts)]
+            return [w.text for w in ocr.signs(words, [w for w in words if ocr.plausible(w)])]
+
+        self.assertEqual(kept("p", "<", "0.05"), ["<"])
+        self.assertEqual(kept("Speed", "<=", "9"), ["<="])
+        self.assertEqual(kept("0.5", "-", "1.5"), ["-"])
+        self.assertEqual(kept("8", "|", "3"), ["|"])
+        self.assertEqual(kept("24", ">"), [])
+        self.assertEqual(kept("Home", ">", "Charts"), [])
+        self.assertEqual(kept("Home", "|", "Shop"), [])
+        self.assertEqual(kept("-", "Menu"), [])
+
     def test_snap_word_widens_narrow_boxes_and_stops_at_a_divider(self):
         img = canvas((255, 255, 255), (60, 200))
         for x0, x1 in ((40, 43), (47, 51), (54, 60)):
@@ -875,6 +896,29 @@ class TypefaceTests(unittest.TestCase):
         oval = np.hypot((yy - cy) / h, (xx - cx) / w) <= 1
         bowl = np.hypot((yy - cy - 0.35 * h) / (0.35 * h), (xx - cx) / (0.55 * w)) <= 1
         self.assertIsNone(check("6", (oval & ~bowl).astype(np.float32), six))
+
+    def test_a_digit_is_never_drawn_as_another(self):
+        """A misread number must not get the letters of the right one, which would hide the mistake."""
+        from PIL import Image, ImageDraw, ImageFont
+
+        for weight in (400, 700):
+            face = typeface.Face(weight)
+            other = ImageFont.load_default(size=face.upem / typeface.CELL)   # Aileron, bundled with Pillow
+            for char in typeface.DIGITS:
+                uu, _, (u0, v0) = typeface.grid(face.box(char), typeface.CELL)
+                for shown in typeface.DIGITS:
+                    img = Image.new("L", uu.shape[::-1], 0)
+                    half = typeface.CELL / 2
+                    ImageDraw.Draw(img).text(((half - u0) / typeface.CELL, (v0 + half) / typeface.CELL), shown,
+                                             font=other, anchor="ls", fill=255)
+                    for name, drawn in (("IESans", face.coverage(shown, (u0, v0), uu.shape)),
+                                        ("Aileron", np.asarray(img, np.float32) / 255)):
+                        t = typeface.Template(char, weight, drawn, np.ones_like(drawn), (u0, v0), 1, 4.0,
+                                              size=20.0, plain=drawn)
+                        with self.subTest(weight=weight, says=char, shows=shown, typeface=name):
+                            traced = typeface.outline(t, face) is not None
+                            if name == "IESans" or char != shown:
+                                self.assertEqual(traced, char == shown)
 
     def test_sharpen_keeps_a_stroke_thinner_than_a_pixel(self):
         # A bar 0.6px thick between two stems, drawn on a grid of 10 cells to the pixel.
@@ -1135,6 +1179,16 @@ class RebuildTests(unittest.TestCase):
         both = self.rebuild([("l", self.stem(0.7)), same[0]])
         self.assertEqual(both[:2], ("l", []))
         self.assertAlmostEqual(self.width(both[2]), self.width(thin[2]), delta=12)
+        # One of two "6"s may be a misread "5". Whatever is drawn then is still a "6".
+        self.assertEqual(self.rebuild([("6", self.letter("6"))] * 2)[:2], ("6", []))
+        for shown in "589":
+            _, _, fonts = self.rebuild([("6", self.letter("6")), ("6", self.letter(shown))])
+            face = typeface.Face(400, fonts.get(400))
+            uu, _, origin = typeface.grid(face.box("6"), typeface.CELL)
+            holes = typeface.hole_heights(face.coverage("6", origin, uu.shape) > 0.5)
+            self.assertEqual(len(holes), 1)
+            self.assertLess(holes[0], 0.4)
+        self.assertEqual(self.rebuild([("6", self.letter("5"))] * 2)[:2], ("", ["6400"]))
         broken = self.rebuild([("l", self.stem(gap=3)), same[0]])
         self.assertAlmostEqual(self.width(broken[2]), self.width(self.rebuild(same[:1])[2]), delta=12)
 
@@ -1150,7 +1204,7 @@ def _browser_ready():
         return False
 
 
-@unittest.skipUnless(_browser_ready(), "needs headless Chrome and Tesseract")
+@unittest.skipUnless(_browser_ready() and ocr.tr_available(), "needs headless Chrome, Tesseract and text-reader")
 class RoundTripTest(unittest.TestCase):
     """Render a known page, rebuild it from its screenshot, compare."""
 
@@ -1165,6 +1219,8 @@ class RoundTripTest(unittest.TestCase):
     <p style="left:96px;top:212px;font-weight:400;font-size:20px;color:#374151">Lessons completed this week</p>
     <div style="left:640px;top:120px;width:300px;height:56px;background:#2563eb;border-radius:28px"></div>
     <p style="left:690px;top:134px;font-weight:700;font-size:22px;color:#ffffff">Continue learning</p>
+    <p style="left:96px;top:300px;font-weight:400;font-size:24px;color:#374151">Dose &lt;5 mg for 0.5 - 1.5 hours, p &lt; 0.05</p>
+    <p style="left:96px;top:350px;font-weight:400;font-size:24px;color:#374151">Order 68895 of 36609 and 1724</p>
     </body></html>"""
 
     def test_round_trip(self):
@@ -1179,10 +1235,19 @@ class RoundTripTest(unittest.TestCase):
             Image.fromarray(browser.capture()).save(design)
             html, report = build(design, None, "Round trip", holdout=True, browser=browser,
                                  log=lambda *_: None)
+            again, _ = build(design, None, "Round trip", holdout=True, browser=browser, log=lambda *_: None)
+            small = Path(tmp) / "small.png"
+            Image.new("RGB", (1280, 720)).save(small)
+            with self.assertRaisesRegex(ValueError, "1280x720"):
+                build(small, None, browser=browser, log=lambda *_: None)
         self.assertLess(report["score"]["mae"], 4.0)
         self.assertLess(report["score"]["raster_coverage"], 0.05)
         for word in ("Dashboard", "Weekly", "Progress", "Lessons", "Continue", "learning"):
             self.assertIn(word, html)
+        text = " ".join(re.sub(r"<[^>]+>", " ", html[html.index("<body"):]).split())
+        self.assertIn("Dose &lt;5 mg for 0.5 - 1.5 hours, p &lt; 0.05", text)
+        self.assertIn("Order 68895 of 36609 and 1724", text)
+        self.assertEqual(html, again)
         self.assertIn("engine test artifact", html)
         self.assertIn('name="robots" content="noindex"', html)
 

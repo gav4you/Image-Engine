@@ -40,7 +40,7 @@ import ocr  # noqa: E402
 import segment  # noqa: E402
 import textfit  # noqa: E402
 import typeface  # noqa: E402
-from render import Browser  # noqa: E402
+from render import SIZE, Browser  # noqa: E402
 
 HOLDOUT = ("Engine test artifact generated from a held-out reference image. "
            "Not a role build, not reviewed, not approved.")
@@ -62,6 +62,8 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
     t0 = time.time()
     timings = {}
     image = Image.open(path).convert("RGB")
+    if image.size != SIZE:
+        raise ValueError(f"{path} is {image.width}x{image.height}; a design must be {SIZE[0]}x{SIZE[1]} pixels")
     source = np.asarray(image)
     own = browser is None
     browser = browser or Browser()
