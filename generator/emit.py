@@ -92,7 +92,8 @@ def origin(parent):
     if parent is None:
         return 0, 0
     bw = parent.border[0] if parent.border else 0
-    return parent.box[0] + bw, parent.box[1] + bw
+    left, top = (parent.sides[s][0] if s in parent.sides else bw for s in ("left", "top"))
+    return parent.box[0] + left, parent.box[1] + top
 
 
 def px(v):
@@ -140,6 +141,8 @@ def container_html(c, depth):
         style.append(f"border-radius:{radius}")
     if c.border:
         style.append(f"border:{c.border[0]}px solid {rgb(c.border[1])}")
+    for side, (width, color) in c.sides.items():
+        style.append(f"border-{side}:{width}px solid {rgb(color)}")
     if c.shadow:
         style.append(f"box-shadow:{c.shadow.css()}")
     pad = "  " * depth
