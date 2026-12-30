@@ -73,24 +73,26 @@ website are not at a fixed version, so that can happen. After a wanted change:
 
 ## Where it stands (30 December 2026)
 
-"Now" is the generator at c323a19, with its text fixes, text-reader and new way to find boxes. The
-two columns before it are the generator at 005836d, without them.
+"Now" is the generator at 08d9b2e, which lays touch-ups over places it drew wrong. **The column
+without them is the one to compare**; the last column is what a person sees. The two columns before
+them are the generator at 005836d, without the new text-reader, boxes and touch-ups.
 
-| | Before, Tesseract | Before, PP-OCRv6 | Now |
-|---|---|---|---|
-| **29 practice pages:** words right, of 1951 | 1571 (80.5%) | 1771 (90.8%) | 1886 (96.7%) |
-| Boxes right, of 300 | 165 (55.0%) | 183 (61.0%) | 264 (88.0%) |
-| Pictures right, of 255 | 230 (90.2%) | 225 (88.2%) | 234 (91.8%) |
-| Faults, and how many can be seen | 776, 390 | 536, 358 | 279, 209 |
-| Pages without a fault | 0 | 1 | 2 |
-| **Four DorShav designs:** words right, of 783 | 692 (88.4%) | 723 (92.3%) | 763 (97.4%) |
-| Boxes right, of 120 | 65 (54.2%) | 63 (52.5%) | 105 (87.5%) |
-| Faults, and how many can be seen | 250, 157 | 213, 137 | 129, 107 |
+| | Before, Tesseract | Before, PP-OCRv6 | Now, without touch-ups | Now |
+|---|---|---|---|---|
+| **29 practice pages:** words right, of 1951 | 1571 (80.5%) | 1771 (90.8%) | 1885 (96.6%) | 1886 (96.7%) |
+| Boxes right, of 300 | 165 (55.0%) | 183 (61.0%) | 264 (88.0%) | 263 (87.7%) |
+| Pictures right, of 255 | 230 (90.2%) | 225 (88.2%) | 236 (92.5%) | 249 (97.6%) |
+| Faults that can be seen | 390 | 358 | 190 | 78 |
+| Touch-ups | 0 | 0 | | 732 |
+| **Four DorShav designs:** words right, of 783 | 692 (88.4%) | 723 (92.3%) | 763 (97.4%) | 763 (97.4%) |
+| Boxes right, of 120 | 65 (54.2%) | 63 (52.5%) | 106 (88.3%) | 104 (86.7%) |
+| Faults that can be seen | 157 | 137 | 105 | 42 |
+| Touch-ups | 0 | 0 | | 425 |
 
-No page crashed, and none of these builds has touch-ups. Of the faults that can be seen on the
-practice pages, 119 are blemishes: lost lines, cut shadows and damaged places in photos. The text and
-box methods were tuned on the practice pages, so only the final pages can show how the
-generator does on websites it has never met.
+No page crashed. 4 of the practice pages have no fault, and 2 of these show none without their
+touch-ups either. On average 14% of a practice page is image, and 40% of a DorShav design. The text and box methods were
+tuned on the practice pages, so only the final pages can show how the generator does on websites
+it has never met.
 
 Counts published before this came from earlier versions of the score and can't be compared
 with these.
