@@ -4,7 +4,7 @@ The unit tests use synthetic images and need numpy, OpenCV, SciPy, Pillow and
 fontTools.
 The round-trip test renders a small known page in headless Chrome, feeds the
 screenshot to the generator and checks the rebuilt page; it is skipped when no
-browser or Tesseract is available.
+browser, Tesseract or text-reader is available.
 
     python -m unittest discover -s generator -v
 """
@@ -13,7 +13,9 @@ import shutil
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -367,7 +369,7 @@ class TextTests(unittest.TestCase):
         m = self.Metrics()                     # 10px of ink per letter at 20px
         words = [self.Word("Hello", (100, 10, 150, 30)), self.Word("world", (158, 10, 212, 30)),
                  self.Word("ok", (214, 10, 232, 30))]
-        spans = textfit.word_spans(words, dict(x=100.0, size=20.0), 400, m)
+        spans = textfit.word_spans(words, dict(x=100.0, size=20.0), [400] * 3, m)
         for size in (20.0, 21.0):
             t = emit.Text(runs=[("Hello world", (0, 0, 0)), ("ok", (200, 0, 0))], x=103.0,
                           baseline=30, weight=400, size=size, ascent=14, box=(100, 10, 232, 30),
@@ -389,7 +391,7 @@ class TextTests(unittest.TestCase):
     def test_nudge_scales_a_word_about_its_centre_and_keeps_the_baseline(self):
         m = self.Metrics()
         words = [self.Word("Hello", (100, 10, 150, 30)), self.Word("world", (158, 10, 212, 30))]
-        spans = textfit.word_spans(words, dict(x=100.0, size=20.0), 400, m)
+        spans = textfit.word_spans(words, dict(x=100.0, size=20.0), [400] * 3, m)
         t = emit.Text(runs=[("Hello world", (0, 0, 0))], x=100.0, baseline=30, weight=400,
                       size=20.0, ascent=18, box=(100, 10, 212, 30), words=words, spans=spans,
                       em_ascent=0.9)
@@ -423,6 +425,51 @@ class TextTests(unittest.TestCase):
         self.assertAlmostEqual(dx, 0.5, delta=0.13)
         self.assertEqual((dy, scale), (-1, 1.0))
         self.assertLess(err, now / 4)
+
+    def test_split_weights_finds_a_bold_label_and_leaves_plain_lines(self):
+        def words(text):
+            return [self.Word(t, (100 * i, 10, 100 * i + 80, 24)) for i, t in enumerate(text.split())]
+
+        def errors(*best):                     # each word's error grows with the distance from its weight
+            return np.array([[10 + 6 * abs(w - b) / 100 for w in textfit.WEIGHTS] for b in best])
+
+        bold, light = 800, 400
+        self.assertEqual(textfit.split_weights(words("Learn: Module 3"), errors(bold, light, light)),
+                         [bold, light, light])
+        self.assertEqual(textfit.split_weights(words("3 Pending"), errors(bold, light)), [bold, light])
+        self.assertIsNone(textfit.split_weights(words("My Torah Journey"), errors(bold, bold, bold)))
+        self.assertIsNone(textfit.split_weights(words("Learn: Module 3"), errors(500, 400, 400)))
+        self.assertIsNone(textfit.split_weights(words("Learn: Module 3"), errors(light, bold, bold)))
+        # Noise in one word is not enough inside an ordinary line.
+        noisy = np.array([[20, 19, 18, 17, 17, 17], [18, 18, 19, 20, 20, 20.0]])[:, :len(textfit.WEIGHTS)]
+        self.assertIsNone(textfit.split_weights(words("Course Update"), noisy))
+
+    def test_sure_text_reader_words_are_kept(self):
+        word = ocr.Word("AM", 99.0, (0, 0, 9, 9), "textreader")
+        self.assertTrue(textfit.trusted(word))
+        for change in (dict(text="Q"), dict(text="+12%"), dict(conf=80.0), dict(variant="gray")):
+            self.assertFalse(textfit.trusted(replace(word, **change)))
+
+    def test_words_of_another_weight_say_so(self):
+        words = [self.Word("Learn:", (100, 10, 160, 30)), self.Word("Module", (168, 10, 228, 30))]
+        spans = textfit.word_spans(words, dict(x=100.0, size=20.0), [700, 400], self.Metrics())
+        t = emit.Text(runs=[("Learn: Module", (0, 0, 0))], x=100.0, baseline=30, weight=400, size=20.0,
+                      ascent=14, box=(100, 10, 228, 30), words=words, spans=spans, weights=[700, 400])
+        self.assertEqual(emit.used_weights([t]), [400, 700])
+        body = emit.document("#fff", [], [], [t], title="T").split("<body", 1)[1]
+        spans = re.findall(r'<span class="w" style="([^"]*)">', body)
+        self.assertIn("font-weight:700", spans[0])
+        self.assertNotIn("font-weight", spans[1])
+
+    def test_narrow_lines_get_a_narrow_face(self):
+        # The test metric draws 10px per letter at 20px.
+        def line(*widths):
+            words = [self.Word("abcde", (100 * i, 10, 100 * i + w, 30)) for i, w in enumerate(widths)]
+            return emit.Text(runs=[("x", (0, 0, 0))], x=0, baseline=30, weight=700, size=20.0,
+                             words=words, weights=[700] * len(words))
+        self.assertEqual(textfit.narrow_lines([line(50, 48), line(41, 42), line(32, 33), line(24, 25)],
+                                              self.Metrics()), [0, 0, 2, 3])
+        self.assertEqual(emit.face_weight(700, 2) % 100, 2)
 
     def test_wordlike(self):
         self.assertTrue(textfit.wordlike("Assignments"))
@@ -585,6 +632,120 @@ class ReaderTests(unittest.TestCase):
             self.assertGreater(w.box[1], 40)
             self.assertLess(w.box[3], 80)
 
+    def test_split_word_cuts_at_separators(self):
+        parts, marks = ocr.split_word("Torah•Growth", (0, 0, 120, 20))
+        self.assertEqual(parts, [("Torah", (0, 0, 50, 20)), ("Growth", (60, 0, 120, 20))])
+        self.assertEqual(marks, [(50, 0, 60, 20)])
+        self.assertEqual(ocr.split_word("4:00", (0, 0, 40, 20)), ([("4:00", (0, 0, 40, 20))], []))
+
+    def test_split_word_keeps_a_sign_with_its_number(self):
+        box = (0, 0, 40, 20)
+        for whole in ("<5", ">=5", "x<0.05", "<", "<=", "|", "-", "−"):
+            self.assertEqual(ocr.split_word(whole, box), ([(whole, box)], []))
+        self.assertEqual([p for p, _ in ocr.split_word("Home>Charts", box)[0]], ["Home", "Charts"])
+        self.assertEqual([p for p, _ in ocr.split_word("24›", box)[0]], ["24"])
+
+    def test_signs_beside_numbers_are_text_and_dividers_are_not(self):
+        def kept(*texts):
+            # A "<" is lower than the words around it.
+            words = [ocr.Word(t, 99.0, (60 * i, 4 * (t[0] in "<>"), 60 * i + 50, 20 - 4 * (t[0] in "<>")),
+                              "textreader") for i, t in enumerate(texts)]
+            return [w.text for w in ocr.signs(words, [w for w in words if ocr.plausible(w)])]
+
+        self.assertEqual(kept("p", "<", "0.05"), ["<"])
+        self.assertEqual(kept("Speed", "<=", "9"), ["<="])
+        self.assertEqual(kept("0.5", "-", "1.5"), ["-"])
+        self.assertEqual(kept("8", "|", "3"), ["|"])
+        self.assertEqual(kept("24", ">"), [])
+        self.assertEqual(kept("Home", ">", "Charts"), [])
+        self.assertEqual(kept("Home", "|", "Shop"), [])
+        self.assertEqual(kept("-", "Menu"), [])
+        number = ocr.Word("12", 99.0, (30, 0, 50, 20), "textreader")
+        for height, words in ((13, 1), (19, 0)):
+            sign = ocr.Word("<", 99.0, (10, 10 - height // 2, 20, 10 - height // 2 + height), "textreader")
+            self.assertEqual(len(ocr.signs([sign, number], [number])), words)
+
+    def test_a_piece_of_a_word_is_not_read_twice(self):
+        from unittest import mock
+        whole, piece, other = (0, 0, 60, 20), (42, 2, 60, 20), (80, 0, 98, 20)
+        rows = [("a=5", 0.97, whole, whole, False), ("5", 0.99, piece, piece, False), ("5", 0.99, other, other, False)]
+        with mock.patch.object(ocr, "tr_words", return_value=rows):
+            self.assertEqual(sorted(w.text for w in ocr.read_tr(None)), ["5", "a=5"])
+
+    def test_snap_word_widens_narrow_boxes_and_stops_at_a_divider(self):
+        img = canvas((255, 255, 255), (60, 200))
+        for x0, x1 in ((40, 43), (47, 51), (54, 60)):
+            img[20:34, x0:x1] = 20
+        box = (42.0, 16.0, 58.0, 38.0)         # ends inside the outer letters
+        self.assertEqual(ocr.snap_word(img, box, [], 3)[0], (40, 20, 60, 34))
+        img[:, 70:71] = 225                    # a pale divider beside the word
+        self.assertEqual(ocr.snap_word(img, box, [], 3)[0], (40, 20, 60, 34))
+
+    def test_snapped_box_stays_the_ink_box(self):
+        # The line below starts 1px under the word; measuring again would take it in.
+        img = canvas((255, 255, 255), (60, 100))
+        img[20:30, 20:60] = 20
+        img[31:40, 20:60] = 20
+        box = (20, 20, 60, 30)
+        for snapped in (True, False):
+            word = ocr.Word("Program", 99.0, box, "x", snapped=snapped)
+            ocr.measure(word, img)
+            self.assertEqual(word.ink == box, snapped)
+
+    def test_a_dark_line_across_white_letters_is_not_ink(self):
+        # A wire runs through the middle letter and out of the search region.
+        img = canvas((140, 140, 140), (100, 200))
+        img[:, 97:100] = 30
+        for x in range(40, 160, 20):
+            img[35:65, x:x + 12] = 255
+        self.assertEqual(ocr.snap_word(img, (45, 30, 150, 70), [], 6), ((40, 35, 152, 65), True))
+        # Under thin letters it can be most of the contrast; the other direction finds them.
+        img = canvas((140, 140, 140), (100, 400))
+        img[45:95] = 30
+        for x in range(140, 260, 20):
+            img[35:65, x:x + 2] = 255
+        self.assertEqual(ocr.snap_word(img, (145, 30, 240, 70), [], 6), ((140, 35, 242, 65), True))
+
+    def test_light_words_leave_the_dark_line_in_the_picture(self):
+        img = canvas((140, 140, 140), (100, 200))
+        img[48:52] = 0
+        for x in range(40, 160, 20):
+            img[35:65, x:x + 4] = 255
+        word = ocr.Word("letter", 99.0, (40, 35, 144, 65), "x", snapped=True, light=True)
+        full = ocr.measure(word, img)
+        self.assertEqual(word.color, (255, 255, 255))
+        self.assertTrue(full[40, 41])
+        self.assertFalse(full[50, 50])
+
+    def test_missing_text_reader_says_how_to_get_it(self):
+        with mock.patch.object(ocr, "_TR", None), mock.patch.object(ocr, "tr_available", lambda: False):
+            with self.assertRaisesRegex(RuntimeError, "requirements.txt"):
+                ocr.tr_engine()
+
+    def test_text_reader_words_drop_doubtful_scraps(self):
+        img = canvas((255, 255, 255), (60, 300))
+        for x in range(20, 280, 6):
+            img[20:34, x:x + 3] = 20
+        read = [("Torah", (20, 16, 70, 38), .99), ("&", (76, 16, 88, 38), .97), ("D9", (100, 16, 115, 38), .5),
+                ("3", (130, 16, 136, 38), .99)]
+        engine = mock.Mock()
+        engine.read.return_value = [mock.Mock(text=t, box=b, confidence=c) for t, b, c in read]
+        with mock.patch.object(ocr, "_TR", engine):
+            self.assertEqual({w.text for w in ocr.read_tr(img)}, {"Torah", "&", "3"})
+
+    @unittest.skipUnless(ocr.tr_available(), "needs text-reader")
+    def test_text_reader_reads_words_on_the_glyphs(self):
+        from PIL import Image, ImageDraw, ImageFont
+        img = Image.new("RGB", (480, 120), (15, 23, 60))
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle((20, 30, 460, 90), radius=12, fill=(24, 86, 178))
+        draw.text((40, 42), "Alpha 248 (3)", font=ImageFont.load_default(size=28), fill=(255, 255, 255))
+        words = sorted(ocr.read_tr(np.asarray(img)), key=lambda w: w.box[0])
+        self.assertEqual([w.text for w in words], ["Alpha", "248", "(3)"])
+        for w in words:
+            self.assertGreater(w.box[1], 40)
+            self.assertLess(w.box[3], 82)
+
 
 def measured(text, box, color=(0, 0, 0)):
     word = ocr.Word(text, 90.0, box, "test")
@@ -704,6 +865,157 @@ class TypefaceTests(unittest.TestCase):
         split[38:42] = False                  # a stroke fell under half coverage
         self.assertFalse(typeface.sound(split, reg))
 
+    def test_sound_wants_the_holes_of_the_letter(self):
+        reg = np.zeros((80, 80), bool)
+        reg[10:70, 10:70] = True
+        reg[20:35, 25:55] = False             # an "e", much simplified
+        closed = reg.copy()
+        opened = reg.copy()
+        opened[20:35, 55:80] = False          # its side is gone, and it is a "c"
+        self.assertTrue(typeface.sound(closed, reg))
+        self.assertFalse(typeface.sound(opened, reg))
+        bar = np.zeros_like(reg)
+        bar[10:70, 36:44] = True              # a "T" whose thin bar is lost
+        tee = bar.copy()
+        tee[10:18, 5:75] = True
+        self.assertTrue(typeface.sound(tee, tee))
+        self.assertFalse(typeface.sound(bar, tee))
+        two = reg.copy()
+        two[45:60, 25:55] = False             # a hole more is a style
+        self.assertTrue(typeface.sound(two, reg))
+
+    def test_a_six_that_looks_like_a_five_is_noticed(self):
+        face = typeface.Face(400)
+        _, _, origin = typeface.grid(face.box("6"), typeface.CELL)
+        shape = typeface.grid(face.box("6"), typeface.CELL)[0].shape
+        six, five = (face.coverage(c, origin, shape) for c in "65")
+
+        def check(char, drawn, region):
+            big = cv2.resize(drawn, None, fx=2, fy=2, interpolation=cv2.INTER_LINEAR) > 0.5
+            return typeface.turned_into(char, big, region, face, origin)
+
+        self.assertEqual(check("6", five, six), "5")
+        self.assertIsNone(check("6", six, six))
+        self.assertIsNone(check("5", five, five))
+        # Holes tell a rounder "6" or "9" than IESans's from a "0" or an "8".
+        heights = {c: typeface.hole_heights(face.coverage(c, origin, shape) > 0.5) for c in typeface.DIGITS}
+        self.assertEqual("".join(c for c, h in heights.items() if len(h) == 1), "0469")
+        self.assertLess(heights["6"][0], 0.4)
+        self.assertGreater(heights["9"][0], 0.6)
+        self.assertEqual(len(heights["8"]), 2)
+        yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
+        ys, xs = np.nonzero(six > 0.5)
+        cy, cx, h, w = (ys.min() + ys.max()) / 2, (xs.min() + xs.max()) / 2, np.ptp(ys) / 2, np.ptp(xs) / 2
+        oval = np.hypot((yy - cy) / h, (xx - cx) / w) <= 1
+        bowl = np.hypot((yy - cy - 0.35 * h) / (0.35 * h), (xx - cx) / (0.55 * w)) <= 1
+        self.assertIsNone(check("6", (oval & ~bowl).astype(np.float32), six))
+
+    def test_a_digit_is_never_drawn_as_another(self):
+        """A misread number must not get the letters of the right one, which would hide the mistake."""
+        from PIL import Image, ImageDraw, ImageFont
+
+        for weight in (400, 700):
+            face = typeface.Face(weight)
+            other = ImageFont.load_default(size=face.upem / typeface.CELL)   # Aileron, bundled with Pillow
+            for char in typeface.DIGITS:
+                uu, _, (u0, v0) = typeface.grid(face.box(char), typeface.CELL)
+                for shown in typeface.DIGITS:
+                    img = Image.new("L", uu.shape[::-1], 0)
+                    half = typeface.CELL / 2
+                    ImageDraw.Draw(img).text(((half - u0) / typeface.CELL, (v0 + half) / typeface.CELL), shown,
+                                             font=other, anchor="ls", fill=255)
+                    for name, drawn in (("IESans", face.coverage(shown, (u0, v0), uu.shape)),
+                                        ("Aileron", np.asarray(img, np.float32) / 255)):
+                        t = typeface.Template(char, weight, drawn, np.ones_like(drawn), (u0, v0), 1, 4.0,
+                                              size=20.0, plain=drawn)
+                        with self.subTest(weight=weight, says=char, shows=shown, typeface=name):
+                            traced = typeface.outline(t, face) is not None
+                            if name == "IESans" or char != shown:
+                                self.assertEqual(traced, char == shown)
+
+    def test_sharpen_keeps_a_stroke_thinner_than_a_pixel(self):
+        # A bar 0.6px thick between two stems, drawn on a grid of 10 cells to the pixel.
+        real = np.zeros((90, 90), np.float32)
+        real[10:80, 20:35] = real[10:80, 55:70] = 1.0
+        real[41:47, 35:55] = 1.0
+        seen = cv2.GaussianBlur(real, (0, 0), 5.0)
+        full = np.ones_like(real)
+        self.assertFalse((seen[30:60, 45] >= 0.5).any())
+        sharp = typeface.sharpen(seen, full, 5.0)
+        self.assertTrue((sharp[30:60, 45] >= 0.5).any())
+        self.assertLess(sharp[20, 45], 0.1)                # and paper stays paper
+        self.assertAlmostEqual(float((sharp[70] >= 0.5).sum()), 30, delta=2)
+
+    def test_outline_falls_back_on_the_plain_average(self):
+        face = typeface.Face(400)
+        uu, _, origin = typeface.grid(face.box("l"), typeface.CELL)
+        plain = face.coverage("l", origin, uu.shape).astype(np.float32)
+        broken = plain.copy()
+        ys = np.nonzero(plain.max(axis=1) > 0.5)[0]
+        broken[ys[len(ys) // 2] - 6:ys[len(ys) // 2] + 6] = 0.0
+        t = typeface.Template("l", 400, broken, np.ones_like(plain), origin, 1, 1.0, size=20.0)
+        self.assertIsNone(typeface.outline(t, face))
+        t.plain = plain
+        self.assertEqual(len(typeface.outline(t, face)), 1)
+
+    def test_lines_of_another_typeface_get_a_face_of_their_own(self):
+        import io
+
+        from PIL import Image, ImageDraw, ImageFont
+        picture = Image.new("L", (700, 200), 0)
+        nodes = []
+        # Three lines the page sets at 400; the picture has the middle one much bolder.
+        for row, (size, drawn) in enumerate(((30, 400), (30, 900), (26, 400))):
+            font = ImageFont.truetype(io.BytesIO(typeface.Face(drawn).ttf), size)
+            chars, pen, base = [], 20.0, 50 + 60 * row
+            for char in "handgloves":
+                ImageDraw.Draw(picture).text((pen, base), char, font=font, fill=255, anchor="ls")
+                chars.append([char, pen, pen + font.getlength(char)])
+                pen += font.getlength(char) + 12
+            nodes.append(dict(size=size, line=[20, base, size], weight=400, color=[0, 0, 0], baseline=base, chars=chars))
+        ink = np.asarray(picture)[..., None].repeat(3, axis=2)
+
+        class Browser:
+            def fresh(self): pass                       # noqa: E704
+            def load(self, html): pass                  # noqa: E704
+            def evaluate(self, js): return nodes        # noqa: E704
+        texts = [emit.Text(runs=[("handgloves", (0, 0, 0))], x=20, baseline=n["baseline"], weight=400,
+                           size=float(n["size"]), weights=[400]) for n in nodes]
+        fitted, more = typeface.tell_apart(Browser(), "", 255 - ink, np.full_like(ink, 255), texts, {})
+        other = emit.face_weight(400, 0, 1)
+        self.assertEqual(more, 1)
+        self.assertEqual([t.weight for t in texts], [400, other, 400])
+        self.assertEqual([t.weights for t in texts], [[400], [other], [400]])
+        self.assertEqual(list(fitted), [other])
+
+    def test_menu_words_that_share_few_letters_are_one_typeface(self):
+        def sketches(weight, words):
+            shape, origin = (90, 90), (0, 2000)
+            draw = {c: typeface.Face(weight).coverage(c, origin, (180, 180)) for w in words for c in w}
+            seen = np.ones(shape, bool)
+            return [{c: (cv2.resize(draw[c].astype(np.float32), shape), seen, 16.0) for c in w} for w in words]
+        # "HOME" and "JOIN" share one letter, but both share three with a longer word.
+        menu = ["HOME", "JOIN", "THEJOURNEYM"]
+        kinds = typeface.kinds_of(sketches(400, menu) + sketches(900, ["SHEPHERDSINJOM", "HOMEJN"]), 2000)
+        self.assertEqual(len(set(kinds[:3])), 1)
+        self.assertEqual(len(set(kinds[3:])), 1)
+        self.assertNotEqual(kinds[0], kinds[3])
+
+    def test_one_uneven_line_is_not_another_typeface(self):
+        words = [dict.fromkeys("abcd", (None, None, 16.0)) for _ in range(3)]
+
+        def kinds(lines, off):
+            with mock.patch.object(typeface, "unlike", lambda a, b, upem: dict.fromkeys(
+                    "abcd", 0.05 if (a in lines) == (b in lines) else off)):
+                return typeface.kinds_of(words, 2000)
+        for k, word in enumerate(words):
+            word["n"] = (k, None, 16.0)
+        self.assertEqual(kinds(words[2:], 0.2), [0, 0, 0])
+        self.assertEqual(kinds(words[2:], 0.3), [0, 0, 1])
+        self.assertEqual(len(set(kinds(words[1:], 0.2))), 2)
+        words[2].update(dict.fromkeys("abcd", (None, None, 40.0)))
+        self.assertEqual(kinds(words[2:], 0.2), [0, 0, 1])
+
     def test_register_recovers_subpixel_offsets(self):
         # Three copies of a blob drawn 0.0, +0.5 and -0.25px from their pens.
         img = np.zeros((40, 200), np.float32)
@@ -738,6 +1050,52 @@ class TypefaceTests(unittest.TestCase):
         self.assertNotIn("fpgm", font)
         self.assertIn("IEPage", font["name"].getDebugName(1))
 
+    class Widths:
+        """Metrics.get for a face whose characters are 50 units wide, but "M" 90."""
+
+        def get(self, pairs):
+            out = []
+            for text, _ in pairs:
+                width = sum(90.0 if c == "M" else 50.0 for c in text)
+                out.append([0.0, width, 70.0, 20.0, width, 90.0, 25.0])
+            return out
+
+    def test_learn_widths_finds_the_narrow_letter(self):
+        # The design draws "M" at 0.85 of the font's width and everything else as it is.
+        texts = []
+        for i, line in enumerate(("My Module", "My Media", "Mentor Plan", "Learn More", "Notes and Plans") * 3):
+            words = []
+            for k, text in enumerate(line.split()):
+                width = sum(76.5 if c == "M" else 50.0 for c in text) * 0.2
+                words.append(ocr.Word(text, 99.0, (0, 0, 1, 1), "x", ink=(100 * k, 0, 100 * k + width, 14)))
+            texts.append(emit.Text(runs=[(line, (0, 0, 0))], x=0, baseline=14, weight=400, size=20.0, words=words))
+        widths = typeface.learn_widths(texts, self.Widths())
+        self.assertAlmostEqual(widths["M"], 0.85, delta=0.05)
+        for c, ratio in widths.items():
+            if c != "M":
+                self.assertAlmostEqual(ratio, 1.0, delta=0.05)
+        self.assertEqual(typeface.learn_widths([], self.Widths()), {})
+
+    def test_fitted_fonts_narrow_one_glyph_only(self):
+        import io
+
+        from fontTools.ttLib import TTFont
+        self.assertEqual(typeface.fitted_fonts([400], {}), {})
+        stock = typeface.Face(400)
+        font = TTFont(io.BytesIO(typeface.fitted_fonts([400], {"M": 0.9})[400]))
+        big, other = stock.cmap[ord("M")], stock.cmap[ord("o")]
+        advance = stock.font["hmtx"][big][0]
+        self.assertAlmostEqual(font["hmtx"][big][0], 0.9 * advance, delta=1)
+        self.assertAlmostEqual(font["glyf"][big].xMax, 0.9 * stock.font["glyf"][big].xMax, delta=2)
+        self.assertEqual(font["glyf"][big].yMax, stock.font["glyf"][big].yMax)
+        self.assertEqual(font["hmtx"][other], stock.font["hmtx"][other])
+        self.assertIn("IEPage", font["name"].getDebugName(1))
+        faces = typeface.fitted_fonts([400], {"M": 0.9}, [0, 2])
+        self.assertEqual(sorted(faces), [400, 402])
+        font = TTFont(io.BytesIO(faces[402]))
+        self.assertAlmostEqual(font["hmtx"][big][0], 0.9 * emit.NARROW[2] * advance, delta=1)
+        self.assertAlmostEqual(font["hmtx"][other][0], emit.NARROW[2] * stock.font["hmtx"][other][0], delta=1)
+
 
 class RebuildTests(unittest.TestCase):
     """typeface.rebuild on letters drawn into a white picture, without a browser."""
@@ -755,7 +1113,7 @@ class RebuildTests(unittest.TestCase):
         for i, (char, paint) in enumerate(letters):
             pen = self.STEP * i + 30
             paint(ImageDraw.Draw(picture), pen, font)
-            nodes.append(dict(size=self.SIZE, weight=400, color=[0, 0, 0], baseline=self.BASE,
+            nodes.append(dict(size=self.SIZE, line=[0, 0, self.SIZE], weight=400, color=[0, 0, 0], baseline=self.BASE,
                               chars=[[char, pen, pen + font.getlength(char)]]))
         ink = np.asarray(picture)[..., None].repeat(3, axis=2)
 
@@ -788,6 +1146,11 @@ class RebuildTests(unittest.TestCase):
             d.bitmap((left, 0), small, fill=255)
         return paint
 
+    @staticmethod
+    def width(fonts):
+        x0, _, x1, _ = typeface.Face(400, fonts[400]).box("l")
+        return x1 - x0
+
     def test_letters_of_the_design_replace_the_stock_ones(self):
         replaced, rejected, fonts = self.rebuild([(c, self.letter(c)) for c in "aln,"])
         self.assertEqual((replaced, rejected), (",aln", []))
@@ -802,14 +1165,45 @@ class RebuildTests(unittest.TestCase):
         self.assertEqual(self.rebuild([("l", self.stem())])[:2], ("l", []))
         self.assertEqual(self.rebuild([("l", self.stem(gap=3))])[:2], ("", ["l400"]))
 
-    def test_a_letter_under_half_as_heavy_keeps_the_stock_glyph(self):
+    def test_a_letter_far_too_light_keeps_the_stock_glyph(self):
         self.assertEqual(self.rebuild([("l", self.stem(0.6))])[:2], ("l", []))
-        self.assertEqual(self.rebuild([("l", self.stem(0.47))])[:2], ("", ["l400"]))
+        # A light typeface's "1" has 0.41 of the ink of IESans's.
+        self.assertEqual(self.rebuild([("l", self.stem(0.42))])[:2], ("l", []))
+        self.assertEqual(self.rebuild([("l", self.stem(0.15))])[:2], ("", ["l400"]))
 
-    def test_two_samples_that_disagree_keep_the_stock_glyph(self):
+    def test_a_line_that_is_off_as_a_whole_keeps_its_letters(self):
+        # A hanging "J" puts a line's baseline too low: all its letters end 4px up, and are its own.
+        word = "UNEYH"
+        self.assertEqual(self.rebuild([(c, self.letter(c, up=4)) for c in word])[:2], ("EHNUY", []))
+        # One letter that is off by itself is not.
+        rest = [(c, self.letter(c)) for c in "UNEY"]
+        self.assertEqual(self.rebuild([*rest, ("H", self.letter("H", up=5))])[:2], ("ENUY", ["H400"]))
+
+    def test_shorter_capitals_are_the_same_letters(self):
+        def short(d, pen, font):
+            d.text((pen, self.BASE), "N", font=font.font_variant(size=self.SIZE * 0.85), fill=255, anchor="ls")
+        self.assertEqual(self.rebuild([("N", short)])[:2], ("N", []))
+
+    def test_two_samples_that_disagree_are_not_averaged(self):
         same = [("l", self.stem(1.8)), ("l", self.stem(1.8))]
         self.assertEqual(self.rebuild(same)[:2], ("l", []))
-        self.assertEqual(self.rebuild([("l", self.stem(0.7)), same[0]])[:2], ("", ["l400"]))
+        # Their average would be neither; the letter follows the first that is sound.
+        thin = self.rebuild([("l", self.stem(0.7))])
+        both = self.rebuild([("l", self.stem(0.7)), same[0]])
+        self.assertEqual(both[:2], ("l", []))
+        self.assertAlmostEqual(self.width(both[2]), self.width(thin[2]), delta=12)
+        # One of two "6"s may be a misread "5". Whatever is drawn then is still a "6".
+        self.assertEqual(self.rebuild([("6", self.letter("6"))] * 2)[:2], ("6", []))
+        for shown in "589":
+            _, _, fonts = self.rebuild([("6", self.letter("6")), ("6", self.letter(shown))])
+            face = typeface.Face(400, fonts.get(400))
+            uu, _, origin = typeface.grid(face.box("6"), typeface.CELL)
+            holes = typeface.hole_heights(face.coverage("6", origin, uu.shape) > 0.5)
+            self.assertEqual(len(holes), 1)
+            self.assertLess(holes[0], 0.4)
+        self.assertEqual(self.rebuild([("6", self.letter("5"))] * 2)[:2], ("", ["6400"]))
+        broken = self.rebuild([("l", self.stem(gap=3)), same[0]])
+        self.assertAlmostEqual(self.width(broken[2]), self.width(self.rebuild(same[:1])[2]), delta=12)
 
 
 def _browser_ready():
@@ -823,7 +1217,7 @@ def _browser_ready():
         return False
 
 
-@unittest.skipUnless(_browser_ready(), "needs headless Chrome and Tesseract")
+@unittest.skipUnless(_browser_ready() and ocr.tr_available(), "needs headless Chrome, Tesseract and text-reader")
 class RoundTripTest(unittest.TestCase):
     """Render a known page, rebuild it from its screenshot, compare."""
 
@@ -838,6 +1232,8 @@ class RoundTripTest(unittest.TestCase):
     <p style="left:96px;top:212px;font-weight:400;font-size:20px;color:#374151">Lessons completed this week</p>
     <div style="left:640px;top:120px;width:300px;height:56px;background:#2563eb;border-radius:28px"></div>
     <p style="left:690px;top:134px;font-weight:700;font-size:22px;color:#ffffff">Continue learning</p>
+    <p style="left:96px;top:300px;font-weight:400;font-size:24px;color:#374151">Dose &lt;5 mg for 0.5 - 1.5 hours, p &lt; 0.05</p>
+    <p style="left:96px;top:350px;font-weight:400;font-size:24px;color:#374151">Order 68895 of 36609 and 1724</p>
     </body></html>"""
 
     def test_round_trip(self):
@@ -852,10 +1248,19 @@ class RoundTripTest(unittest.TestCase):
             Image.fromarray(browser.capture()).save(design)
             html, report = build(design, None, "Round trip", holdout=True, browser=browser,
                                  log=lambda *_: None)
+            again, _ = build(design, None, "Round trip", holdout=True, browser=browser, log=lambda *_: None)
+            small = Path(tmp) / "small.png"
+            Image.new("RGB", (1280, 720)).save(small)
+            with self.assertRaisesRegex(ValueError, "1280x720"):
+                build(small, None, browser=browser, log=lambda *_: None)
         self.assertLess(report["score"]["mae"], 4.0)
         self.assertLess(report["score"]["raster_coverage"], 0.05)
         for word in ("Dashboard", "Weekly", "Progress", "Lessons", "Continue", "learning"):
             self.assertIn(word, html)
+        text = " ".join(re.sub(r"<[^>]+>", " ", html[html.index("<body"):]).split())
+        self.assertIn("Dose &lt;5 mg for 0.5 - 1.5 hours, p &lt; 0.05", text)
+        self.assertIn("Order 68895 of 36609 and 1724", text)
+        self.assertEqual(html, again)
         self.assertIn("engine test artifact", html)
         self.assertIn('name="robots" content="noindex"', html)
 

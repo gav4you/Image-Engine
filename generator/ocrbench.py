@@ -16,6 +16,7 @@ machines give other numbers. Engines:
   ppv6-2x     the same on a 2x upscale
   ppocr       build.py --reader ppocr: PP-OCRv6 split at separators, boxes
               snapped to the glyphs
+  textreader  build.py --reader textreader: text-reader's words, boxes snapped
 
 The PP-OCRv6 engines are skipped when rapidocr or onnxruntime is missing.
 
@@ -153,15 +154,19 @@ def generator_reader(reader):
 
 ENGINES = {"tess-plain": tess_plain, "tess2": tess_gen(False), "tess4": tess_gen(True),
            "ppv6": ppv6(1), "ppv6-2x": ppv6(2),
-           "ppocr": generator_reader("ppocr")}
+           "ppocr": generator_reader("ppocr"), "textreader": generator_reader("textreader")}
 NEEDS_PP = ("ppv6", "ppv6-2x", "ppocr")
 
 
 def available():
-    if ocr.pp_available():
-        return list(ENGINES)
-    print("RapidOCR or onnxruntime is not installed; the PP-OCRv6 engines are skipped.")
-    return [e for e in ENGINES if e not in NEEDS_PP]
+    skipped = set()
+    if not ocr.pp_available():
+        print("RapidOCR or onnxruntime is not installed; the PP-OCRv6 engines are skipped.")
+        skipped.update(NEEDS_PP)
+    if not ocr.tr_available():
+        print("text-reader is not installed; its engine is skipped.")
+        skipped.add("textreader")
+    return [e for e in ENGINES if e not in skipped]
 
 
 # ---- scoring -------------------------------------------------------------

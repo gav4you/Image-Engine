@@ -20,7 +20,8 @@ import re
 import cv2
 import numpy as np
 
-from emit import Text, font_faces
+import ocr
+from emit import NARROW, Text, face_weight, font_faces
 
 WEIGHTS = (400, 500, 600, 700, 800, 900)
 INK_BIAS = 0.0     # px added to measured ink extents (calibrated in tests)
@@ -61,10 +62,11 @@ DRAW_JS = """async (items) => {
 }"""
 
 
-def font_page():
-    return (f"<!DOCTYPE html><html><head><meta charset='utf-8'><style>{font_faces(WEIGHTS)}"
+def font_page(fonts=None):
+    weights = sorted({*WEIGHTS, *(fonts or {})})
+    return (f"<!DOCTYPE html><html><head><meta charset='utf-8'><style>{font_faces(weights, fonts)}"
             "</style></head><body style='font-family:IESans'>"
-            + "".join(f"<span style='font-weight:{w}'>Aa</span>" for w in WEIGHTS)
+            + "".join(f"<span style='font-weight:{w}'>Aa</span>" for w in weights)
             + "</body></html>")
 
 
@@ -198,16 +200,17 @@ def composite_error(alpha, source, plate, box, colours, blur=0.0):
 
 
 def score(browser, metrics, source, groups, weight, pad=3, plate=None):
-    """Fit and draw each (words, ink, bg, colour[, colours]) group at one weight.
+    """Fit and draw each (words, ink, bg, colour[, colours]) group at one weight, or one each.
 
     Returns the fits and, per group, (correlation with the design's glyph
     coverage, smoothed composite error over the plate, or None without one).
     """
     h, w = source.shape[:2]
-    pairs = [(" ".join(x.text for x in g[0]), weight) for g in groups]
+    weights = weight if isinstance(weight, list) else [weight] * len(groups)
+    pairs = [(" ".join(x.text for x in g[0]), v) for g, v in zip(groups, weights)]
     ms = metrics.get(pairs)
     fits, jobs, boxes = [], [], []
-    for (words, ink, bg, color, *_), m in zip(groups, ms):
+    for (words, ink, bg, color, *_), m, weight in zip(groups, ms, weights):
         fit = solve(m, words, ink, metrics, weight)
         x0, y0 = max(0, ink[0] - pad), max(0, ink[1] - pad)
         x1, y1 = min(w, ink[2] + pad), min(h, ink[3] + pad)
@@ -241,6 +244,24 @@ def wordlike(text):
     return len(core) >= 4 and sum(c.isalpha() for c in core) >= 0.75 * len(core)
 
 
+def trusted(word):
+    """A word whose reader is right when it is this sure, so its drawing need not match.
+
+    text-reader leaves icons out or is unsure of them. The synthesis test then
+    only costs real words: "Program" inside a ring, "AM" in light grey,
+    "(5 Active)" cut at the space. A lone character is still tested. So is a
+    number behind a sign: a small raised "+" cannot be drawn in this font
+    without its digits running into each other, and a picture of the right
+    number is better than live text that is hard to read.
+    """
+    if word.variant != "textreader" or word.conf < 95:
+        return False
+    # `ocr.signs` lets these through only beside a number.
+    if ocr.SIGN.fullmatch(word.text) and word.text not in ocr.DASHES:
+        return True
+    return len(word.text) >= 2 and word.text[0] not in "+-\u2212"
+
+
 def verify_words(browser, metrics, source, words, strong=0.45, weak=0.15):
     """Drop OCR words whose drawn glyphs do not match the design's glyphs.
 
@@ -264,20 +285,23 @@ def verify_words(browser, metrics, source, words, strong=0.45, weak=0.15):
             ok = corr >= 0.7                # a lone letter is usually an icon
         elif len(core) == 2 and core.isalpha() and not wordlike(w.text):
             ok = corr >= 0.6                # initials pass; "ol" from an icon does not
-        (kept if ok else dropped).append(w)
+        (kept if ok or trusted(w) else dropped).append(w)
     return kept, dropped
 
 
-def fit_lines(browser, metrics, source, lines, plate):
-    """Choose the weight per line and return positioned Text elements.
+def fit_lines(browser, metrics, source, lines, plate, narrow=None):
+    """Choose the weight per line, or per part of one, and return positioned Text elements.
 
     Every weight is fitted analytically, drawn over the text-free plate in the
     line's colours and compared with the design after smoothing (see
     composite_error). The lowest error wins, but a lighter weight within
     WEIGHT_TOLERANCE of it is preferred: IESans grows wider with weight, so a
     heavier near-tie needs tighter spacing to fit the same width and its
-    letters start to touch.
+    letters start to touch. A line such as "Assignment: Reflection" may have two
+    weights (split_weights). `narrow` holds, per line, which of emit.NARROW's
+    widths its face has (narrow_lines).
     """
+    narrow = narrow or [0] * len(lines)
     groups = []
     for line in lines:
         bg = tuple(np.median([w.background for w in line.words], axis=0))
@@ -285,18 +309,32 @@ def fit_lines(browser, metrics, source, lines, plate):
                     key=lambda c: np.abs(np.array(c) - np.array(bg)).max())
         colours = list({tuple(c) for _, c in line.runs} | {tuple(color)})
         groups.append((line.words, line.ink, bg, color, colours))
-    results = {w: score(browser, metrics, source, groups, w, plate=plate) for w in WEIGHTS}
-    texts = []
+    results = {w: score(browser, metrics, source, groups, [face_weight(w, k) for k in narrow], plate=plate)
+               for w in WEIGHTS}
+    errors = [[results[w][1][i][1] for w in WEIGHTS] for i in range(len(lines))]
+    singles = [([w], w.ink, g[2], w.color, g[4]) for line, g in zip(lines, groups)
+               if len(line.words) > 1 for w in line.words]
+    each = [k for line, k in zip(lines, narrow) if len(line.words) > 1 for _ in line.words]
+    alone = np.array([[s[1] for s in score(browser, metrics, source, singles, [face_weight(w, k) for k in each],
+                                           plate=plate)[1]] for w in WEIGHTS]).T
+    texts, at = [], 0
     for i, line in enumerate(lines):
-        errors = {w: results[w][1][i][1] for w in WEIGHTS}
-        low = min(errors.values())
-        best = min(w for w in WEIGHTS if errors[w] <= low * (1 + WEIGHT_TOLERANCE))
+        best = lightest(errors[i])
+        weights = None
+        if len(line.words) > 1:
+            n = len(line.words)
+            weights = split_weights(line.words, alone[at:at + n])
+            at += n
+            if weights:
+                best = max(weights, key=lambda w: sum(len(x.text) for x, v in zip(line.words, weights) if v == w))
         fit = results[best][0][i]
+        best = face_weight(best, narrow[i])
+        weights = [face_weight(w, narrow[i]) for w in weights] if weights else [best] * len(line.words)
         texts.append(Text(runs=list(line.runs), x=fit["x"], baseline=fit["baseline"],
                           weight=best, size=fit["size"], letter=fit["letter"],
                           word=fit["word"], ascent=fit["ascent"], box=line.ink,
-                          words=line.words, em_ascent=fit["em_ascent"],
-                          spans=word_spans(line.words, fit, best, metrics)))
+                          words=line.words, em_ascent=fit["em_ascent"], weights=weights,
+                          spans=word_spans(line.words, fit, weights, metrics)))
     if texts:
         top = max(texts, key=lambda t: t.size)
         if top.size >= 1.6 * float(np.median([t.size for t in texts])):
@@ -304,7 +342,67 @@ def fit_lines(browser, metrics, source, lines, plate):
     return texts
 
 
-def word_spans(words, fit, weight, metrics):
+NARROW_FROM = 0.8       # a line narrower than this share of IESans's width gets a narrow face
+
+
+def narrow_lines(texts, metrics):
+    """Per line, the index in emit.NARROW of the width that its letters have.
+
+    Closer letters can't stand in for a narrow typeface: they overlap, and the
+    lettering traced from them mixes two typefaces and turns a "6" into a "5".
+    """
+    out = []
+    for t in texts:
+        rows = [(w.ink[2] - w.ink[0], (m[0] + m[1]) * t.size / 100)
+                for w, m in zip(t.words, metrics.get([(w.text, v) for w, v in zip(t.words, t.weights)]))
+                if len(w.text) > 1]
+        ratio = sum(r[0] for r in rows) / max(sum(r[1] for r in rows), 1e-6) if rows else 1.0
+        out.append(0 if ratio >= NARROW_FROM
+                   else 1 + int(np.argmin([abs(ratio - v) for v in NARROW[1:]])))
+    return out
+
+
+def lightest(errors):
+    """The lightest weight whose error is within WEIGHT_TOLERANCE of the lowest."""
+    low = min(errors)
+    return min(w for w, e in zip(WEIGHTS, errors) if e <= low * (1 + WEIGHT_TOLERANCE))
+
+
+SPLIT_STEP = 200        # least difference in weight between the two parts of a line
+SPLIT_LABEL = 0.92      # the parts' error against one weight's: for a label that ends in ":"
+SPLIT_COUNT = 0.85      # for a number and the words beside it, as in "3 Pending"
+SPLIT_ANY = 0.72        # and anywhere else
+
+
+def split_weights(words, errors):
+    """A weight per word if the line has a bold and a regular part, or None.
+
+    `errors` holds each word's error per weight, fitted and drawn alone. The
+    line is cut in two at each gap, each part takes its best weight, and the
+    cut that lowers the area-weighted error most is kept if it lowers it
+    enough. One word's weight is uncertain, so a cut that designs use, after
+    a label or beside a number, needs less evidence than any other.
+    """
+    area = np.array([(w.ink[2] - w.ink[0] + 6) * (w.ink[3] - w.ink[1] + 6) for w in words], float)
+    cost = errors * area[:, None]
+    whole = max(float(cost.sum(axis=0).min()), 1e-6)
+    best = None
+    for k in range(1, len(words)):
+        left, right = cost[:k].sum(axis=0), cost[k:].sum(axis=0)
+        a, b = lightest(left), lightest(right)
+        gain = float(left.min() + right.min()) / whole
+        if words[k - 1].text.endswith(":"):
+            limit = SPLIT_LABEL if a > b else 0
+        elif (k == 1 and NUMBER.match(words[0].text)) or (k == len(words) - 1 and NUMBER.match(words[-1].text)):
+            limit = SPLIT_COUNT
+        else:
+            limit = SPLIT_ANY
+        if abs(a - b) >= SPLIT_STEP and gain <= limit and (best is None or gain / limit < best[0]):
+            best = (gain / limit, [a] * k + [b] * (len(words) - k))
+    return best[1] if best else None
+
+
+def word_spans(words, fit, weights, metrics):
     """What a line needs to set each word on its own ink box at any size.
 
     Per word: the design's ink centre from the fitted pen origin, its ink
@@ -314,7 +412,7 @@ def word_spans(words, fit, weight, metrics):
     their boxes or into each other.
     """
     out = []
-    for w, m in zip(words, metrics.get([(w.text, weight) for w in words])):
+    for w, m in zip(words, metrics.get([(w.text, v) for w, v in zip(words, weights)])):
         out.append(((w.ink[0] + w.ink[2]) / 2 - fit["x"], w.ink[2] - w.ink[0] + INK_BIAS,
                     m[0], m[0] + m[1], len(w.text)))
     return out
@@ -361,7 +459,7 @@ def refine(browser, make_html, source, texts, metrics):
         [(0, 0, s, 0) for s in (0.96, 0.98, 1.02, 1.04)] + [(0, 0, 1, d) for d in (-0.3, 0.3)],
         [(dx, 0, 1, 0) for dx in (-0.5, 0.5)],
     ]
-    history = [float(base.mean())]
+    history = [float(base.mean()) if len(base) else 0.0]
     for variants in rounds:
         best = base.copy()
         choice = [None] * len(texts)
@@ -379,7 +477,7 @@ def refine(browser, make_html, source, texts, metrics):
             if v is not None:
                 apply(t, v)
         base = local_errors(browser.render(make_html(texts)), source, texts)
-        history.append(float(base.mean()))
+        history.append(float(base.mean()) if len(base) else 0.0)
     return texts, history
 
 
