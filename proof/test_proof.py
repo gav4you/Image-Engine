@@ -154,16 +154,22 @@ class PlantedFaults(unittest.TestCase):
         got = score.compare(self.look(add(cards)), self.look(add(cards + lines)))["faults"]
         self.assertEqual([f["kind"] for f in got], ["blemish"] * 2, got)
 
+    def test_lines_inside_two_boxes_in_a_row_are_two_blemishes(self):
+        cards = "".join(f'<div class="card" style="left:{x}px;top:380px;width:180px;height:140px"></div>' for x in (40, 240))
+        lines = "".join(f'<i style="left:{x + 2}px;top:440px;width:176px;height:2px;background:#9ca3af"></i>' for x in (40, 240))
+        got = score.compare(self.look(add(cards)), self.look(add(cards + lines)))["faults"]
+        self.assertEqual([f["kind"] for f in got], ["blemish"] * 2, got)
+
     def test_a_pixel_off_is_not_a_fault(self):
         for name, css in (("card", "left:41px!important"), ("bar", "height:61px!important"),
                           ("photo", "left:481px!important"), ("button", "top:261px!important"), ("icon", "top:361px!important")):
             self.assertEqual(self.faults(style(name, css)), [], name)
 
-    def test_faint_lines_doubled_or_two_pixels_off_are_seen(self):
+    def test_faint_lines_doubled_or_a_few_pixels_off_are_seen(self):
         rule = '<i style="left:480px;top:%dpx;width:300px;height:1px;background:#e8e8e8"></i>'
         white = PAGE.replace("background:#eef1f6", "background:#fff")
         lines = lambda *ys: self.look(white.replace("</body>", "".join(rule % y for y in ys) + "</body>"))   # noqa: E731
-        for right, wrong in (((500,), (502,)), ((500,), (504,)), ((500,), (498, 502)), ((500,), (500, 502)),
+        for right, wrong in (((500,), (502,)), ((500,), (503,)), ((500,), (504,)), ((500,), (505,)), ((500,), (498, 502)), ((500,), (500, 502)),
                              ((500, 504), (500,))):
             self.assertTrue(score.compare(lines(*right), lines(*wrong))["faults"], (right, wrong))
         self.assertEqual(score.compare(lines(500), lines(501))["faults"], [])
@@ -187,10 +193,11 @@ class PlantedFaults(unittest.TestCase):
 
     def test_a_result_of_another_run_is_named(self):
         import run
-        made = dict(name="a", words=dict(right=8, all=10), faults=[], clean=True, blemishes=0, image_share=0, mae=1)
+        made = dict(name="a", words=dict(right=8, all=10), faults=[], clean=True, blemishes=0, image_share=0, mae=1, seen_without=0, right_without={})
         now = dict(made, reader="ppocr", score=run.version())
         self.assertNotIn("NOT ONE RUN", run.summary([now], "t", ["a"], "ppocr"))
-        for old in (made, dict(now, reader="tesseract"), dict(now, score="other")):
+        unasked = {k: v for k, v in now.items() if k != "right_without"}
+        for old in (made, dict(now, reader="tesseract"), dict(now, score="other"), unasked):
             self.assertIn("NOT ONE RUN", run.summary([old], "t", ["a"], "ppocr"))
 
     def test_letter_drawn_like_another(self):
@@ -272,7 +279,7 @@ class PlantedFaults(unittest.TestCase):
 
     def test_a_crashed_or_missing_page_is_not_left_out(self):
         import run
-        good = dict(name="a", words=dict(right=8, all=10), faults=[], clean=True, blemishes=0, image_share=0, mae=1)
+        good = dict(name="a", words=dict(right=8, all=10), faults=[], clean=True, blemishes=0, image_share=0, mae=1, seen_without=0, right_without={})
         text = run.summary([good, dict(name="b", crashed=True, words=dict(right=0, all=10))], "t", ["a", "b", "c"])
         self.assertIn("| words | 8 | 20 | 40.0% | 0.0% |", text)
         self.assertIn("NOT COMPLETE", text)
@@ -338,7 +345,31 @@ class PlantedFaults(unittest.TestCase):
             (out / "report.json").write_text(json.dumps(dict(score=dict(mae=0), touch_up_boxes=[[490, 494, 710, 514]])))
             got = run.one(self.browser, "a", self.truth, out, "ppocr", again=True)
         self.assertEqual((sum(f["seen"] for f in got["faults"]), got["seen_without"], got["touch_ups"]), (0, 1, 1))
-        self.assertIn("Without the 1 touch-ups 1 faults", run.summary([got], "t", ["a"]))
+        said = run.summary([got], "t", ["a"])
+        self.assertIn("Without the 1 touch-ups 1 faults", said)
+        self.assertIn("Right without them: 12 of 12 words, 3 of 3 boxes, 3 of 3 pictures.", said)
+
+    def test_a_dot_may_be_a_pixel_off_but_not_gone(self):
+        dot = '<span style="position:absolute;left:%spx;top:560px;font:11px sans-serif;color:#71717a">·</span>'
+        right = self.look(add(dot % 500))
+        for where in (500, 501):
+            self.assertEqual(score.compare(right, self.look(add(dot % where)))["faults"], [], where)
+        got = score.compare(right, self.look(PAGE))["faults"]
+        self.assertEqual([(f["kind"], f["seen"]) for f in got], [("missing", True)])
+
+    def test_a_dot_of_two_pixels_is_a_word(self):
+        dot = '<span style="position:absolute;left:%spx;top:560px;font:11px sans-serif;color:%s">·</span>'
+        dots = [w["box"] for w in self.look(add(dot % (500.4, "#b8b8bf") + dot % (520, "#71717a")))["words"] if w["text"] == "·"]
+        self.assertEqual(len(dots), 2, dots)
+
+    def test_labels_and_pages_write_dashes_alike(self):
+        import json, tempfile
+        import run
+        with tempfile.TemporaryDirectory() as folder:
+            run.Image.new("RGB", (40, 20)).save(Path(folder) / "a.png")
+            words = [dict(text="free—“now”", box=[0, 0, 9, 9], colour=[0, 0, 0])]
+            (Path(folder) / "a.json").write_text(json.dumps(dict(picture="a.png", size=[40, 20], words=words)), encoding="utf-8")
+            self.assertEqual(run.labelled("a", Path(folder))["words"][0]["text"], 'free-"now"')
 
     def test_missing_emoji(self):
         self.only(PAGE.replace("&#x2705; Done", "<span style='visibility:hidden'>&#x2705;</span> Done"

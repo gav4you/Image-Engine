@@ -220,11 +220,11 @@ def join(words):
     return out
 
 
-def ink(mask, box):
-    """The tight box around the text's own pixels in box, or None."""
+def ink(mask, box, least=4):
+    """The tight box around the text's own pixels in box, or None when there are fewer than `least`."""
     x0, y0, x1, y1 = box
     ys, xs = np.nonzero(mask[y0:y1, x0:x1])
-    if len(ys) < 4:
+    if len(ys) < least:
         return None
     return (x0 + int(xs.min()), y0 + int(ys.min()), x0 + int(xs.max()) + 1, y0 + int(ys.max()) + 1)
 
@@ -336,7 +336,7 @@ def read(browser):
                 alone[i] = tight, off
     for i, w in enumerate(found_words):
         box = whole(w["box"], size)
-        tight, shape = alone.get(i) or (ink(mask, box), text)
+        tight, shape = alone.get(i) or (ink(mask, box, 2 if len(w["text"]) == 1 else 4), text)     # a "·" has few
         if tight is None and w.get("painted"):    # letters cut out of a gradient have no colour of their own
             shape = switched([dict(id=w["painted"])], "pf-paint")
             tight = ink(shape >= 16, box)
