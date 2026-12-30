@@ -655,6 +655,7 @@ class BoxTests(unittest.TestCase):
             img = canvas((246, 248, 251))
             paint_round_rect(img, (445, 664, 590, 825), 12, (255, 255, 255))
             photo = np.random.default_rng(0).integers(0, 200, (75, 145, 3), np.uint8)
+            img[664:739, :440] = img[664:739, 595:] = 90
             top = segment.round_rect_mask(75, 145, (12, 12, 0, 0) if round_top else (0,) * 4)
             img[664:739, 445:590][top] = photo[top]
             section = segment.Container((268, 610, 759, 842), segment.Fill("solid", (246, 248, 251)))
@@ -665,6 +666,9 @@ class BoxTests(unittest.TestCase):
             self.assertEqual(rasters, [(445, 664, 590, 739), (610, 600, 720, 700)])
             self.assertEqual((card.box, card.radius), ((445, 664, 590, 825), (12 * round_top, 12 * round_top, 12, 12)))
             self.assertEqual(other.box, (620, 739, 700, 825))
+            wide = segment.Container((0, 739, 1536, 825), segment.Fill("solid", (255, 255, 255)))    # a footer
+            segment.take_in_photos(img, [wide], [(0, 664, 1536, 739)])
+            self.assertEqual(wide.box, (0, 739, 1536, 825))
             card.box, card.radius = (445, 739, 590, 825), (12,) * 4    # its own top is there: no part of a card
             segment.take_in_photos(img, [section], [(440, 662, 593, 739)])
             self.assertEqual(card.box, (445, 739, 590, 825))
@@ -737,6 +741,18 @@ class BoxTests(unittest.TestCase):
             np.testing.assert_allclose(plate[200:260, 300:460], clean[200:260, 300:460], atol=30)
             np.testing.assert_array_equal(plate[200:260, 300], clean[200:260, 300])
             self.assertFalse((segment.text_zone(glyphs, sides=sides) & sides).any())
+
+    def test_a_line_behind_the_text_is_no_side_of_a_box(self):
+        img = canvas((30, 40, 80))
+        img[200:360, 300:] = (36, 46, 86)                # a panel in the photo under a paragraph
+        glyphs = np.zeros(img.shape[:2], bool)
+        for y in (230, 260, 290):
+            glyphs[y:y + 3, 280:320] = True              # "T", its bar across the line
+            glyphs[y:y + 14, 298:302] = True
+        img[glyphs] = 255
+        sides = segment.sides_beside(img, glyphs)
+        self.assertFalse(sides.any())
+        self.assertLess(segment.make_plate(img, glyphs, sides)[200:360].max(), 100)
 
     def test_an_icon_is_lifted_off_its_button(self):
         """Its picture is see-through around it, and on the button it looks as in the design."""

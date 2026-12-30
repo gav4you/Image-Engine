@@ -117,7 +117,8 @@ def sides_beside(source, glyphs, step=3, least=2, beyond=8, gap=15, even=16):
     the side has a hole, and the box is not found. A letter ends with the text,
     but the side of a box goes on above and below it, `least` pixels or more at
     each end and `beyond` in all. Where a letter runs into
-    the side, there is no step for up to `gap` pixels. In a photo, colours
+    the side, there is no step for up to `gap` pixels. A line with letters on
+    both sides runs behind the text. In a photo, colours
     change along such a line, by more than `even` levels.
     """
     near = glyphs.astype(bool)
@@ -142,6 +143,9 @@ def sides_beside(source, glyphs, step=3, least=2, beyond=8, gap=15, even=16):
                 text = np.flatnonzero(here[top:end, x])
                 above, below = text[0], end - top - 1 - text[-1]
                 if min(above, below) < least or above + below < beyond:
+                    continue
+                beside = [zone[top:end, max(0, c):max(0, c + 5)].any(axis=1) for c in (x - 6, x + 3)]
+                if (beside[0] & beside[1]).sum() >= 2:
                     continue
                 rows = np.r_[top + max(0, above - beyond):top + above, end - below:min(end, end - below + beyond)]
                 if (sign * d[rows, x] > step).all() and np.ptp(f[rows, x:x + 2], axis=0).max() <= even:
@@ -2138,6 +2142,8 @@ def take_in_photos(plate, roots, raster_boxes, off=6, least=24):
         if c.kind != "box" or c.border or min(x1 - x0, y1 - y0) < least or min(c.radius[:2]) > 2:
             return
         frame = c.parent.box if c.parent else (0, 0, plate.shape[1], plate.shape[0])
+        if x0 <= frame[0] + 1 and x1 >= frame[2] - 1:
+            return                          # a strip across the page, such as a footer
         for i, r in enumerate(out):
             if abs(r[0] - x0) > off or abs(r[2] - x1) > off or abs(r[3] - y0) > off or r[3] - r[1] < least:
                 continue
