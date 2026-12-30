@@ -108,11 +108,14 @@ drawing it in the same headless Chrome that scores the page.
    The underline of a link and the line through an old price (`rules.py`)
    lie in the word's box too. They made the word look taller, got into its
    traced letters and then went out of the picture with it. So an even line
-   of one colour, 5% to 16% of the word's height thick, that spans at least
-   80% of the width under a word or 97% through it, is taken off before
-   anything else measures the letters. It must end where its words end: a
+   of one colour, about 3% to 20% of the word's height thick, that spans at
+   least 80% of the width under a word or 97% through it, is taken off before
+   anything else measures the letters. The feet of "22" and "LEE" or the bars
+   of "44" can look the same, so letters may not stand on an underline without
+   going on below it, and a word whose every character has a bar has no strike. It must end where its words end: a
    border or a chart's line runs on and stays. An underlined word is then
-   read once more, without its line. A struck word is not, because where the
+   read once more, without its line; where that finds nothing, the first
+   reading stays. A struck word is not, because where the
    line crosses the letters the cleaned picture is worse: "8" came out as "0"
    more often.
 2. **Verify words** (`textfit.py`). Each word is drawn with canvas
@@ -307,13 +310,13 @@ drawing it in the same headless Chrome that scores the page.
    word evenly, and in a serif typeface a letter can stand several pixels
    from there, on its neighbour. So all letters of a word are laid on its ink
    at once, each up to 0.45em from the page's place and up to a third
-   narrower or a half wider, and the arrangement wins that leaves the least
+   narrower or wider (a round capital a half wider), and the arrangement wins that leaves the least
    ink unexplained. Uneven gaps cost a little. Two letters part in the
    blank column between them, where there is one. Capitals that go on smaller
    after a word's first letter ("Seven Paths" in small capitals) are measured,
    and where every word of a line does it, its font holds each capital in both
-   sizes. The text stays "SEVEN", and the font picks the smaller one after a
-   letter. Words of another colour in a line, like code in a sentence, have
+   sizes. The text stays "SEVEN", and the font picks the smaller one after
+   another capital, so the "O" of "(ONLINE)" and both of "T-SHIRTS" stay large. Words of another colour in a line, like code in a sentence, have
    letters of their own.
    A letter that is less than 85% as high here as the face's, by the measure of
    the line's other letters, is not used, since
@@ -329,7 +332,8 @@ drawing it in the same headless Chrome that scores the page.
    line. An underlined word is a `<u>` and a struck one an `<s>`, with the
    line at the design's height, thickness and colour. CSS can't place a
    `line-through`, so inside the `<s>` an underline is moved up through the
-   word.
+   word. An underline lies behind the letters, so a strike in another colour
+   than the word's is a thin strip on top of them instead.
 
 Fonts are Lato 2.015 subsets renamed **IESans**, because Lato has a Reserved
 Font Name under the OFL. `fonts/build_fonts.py` rebuilds them from the system
@@ -951,6 +955,19 @@ Faults that change what the page says:
   words with a line under or through them, 725 kept it, none got the wrong
   kind, and 738 were read right (716 before). A small "8" under a strike can
   come out as "0": "$842.66" was read as "$042.66".
+- **Short words often lose their line, or stay a picture.** In a test of 13
+  numbers in six typefaces at 13 and 18 px, 133 of 156 underlines and 90 of
+  156 strikes came back; the others are mostly "7", "$1" and "12". Most struck
+  ones that don't can't be read either, so they stay a picture with their
+  line. One digit alone never gets one. A word with both lines keeps the
+  strike only, and a line under a part of a word goes under all of it or is
+  lost ("$50.00/mo" with the price struck).
+- **Small capitals beside a word that is all small** ("New T-Shirts and
+  Hats") are not recognised, because "AND" there has no larger letter. The
+  line's letters are then traced from both sizes and look wrong.
+- **A point between two "1"s in small print can nearly vanish.** Under 16px
+  the digits are the page's own, whose "1" has feet, so "71.17" was read
+  "7117" in the built page. Its live text is right.
 - **A doubtful sign is not live text.** Under 75% sure for "<" and ">", or 90%
   for the others, it stays in the picture, and copied text lacks it. On a dark
   background that happens more often.

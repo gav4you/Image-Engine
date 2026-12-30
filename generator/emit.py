@@ -13,6 +13,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from ocr import similar
 from segment import radius_css, rgb
 
 FONTS = Path(__file__).resolve().parent / "fonts"
@@ -222,11 +223,17 @@ def word_places(t):
     return out
 
 
-def ruled_html(rule, text, space, baseline):
+def ruled_html(rule, text, space, baseline, ink, ascent, reach=None):
     """(the word with its line, what follows it). A line that runs on takes in the space.
 
     CSS can't say where `line-through` goes, so a struck word's line is an underline raised into the letters.
+    It lies behind them, which shows where its colour isn't theirs (`ink`): then it is a strip on top,
+    as long as the way to the next word (`reach`) where it runs on.
     """
+    if rule.kind == "s" and not similar(rule.color, ink):
+        strip = f"position:absolute;left:0;width:{px(reach) if rule.joined and reach else '100%'};" \
+                f"top:{ascent + rule.top - baseline}px;height:{rule.bottom - rule.top}px;background:{rgb(rule.color)}"
+        return f'<s style="text-decoration:none">{text}<i style="{strip}"></i></s>', space
     if rule.joined:
         text, space = text + space, ""
     style = f"text-decoration:underline {rule.bottom - rule.top}px {rgb(rule.color)};" \
@@ -249,7 +256,8 @@ def words_html(t, style, depth):
     last = len(t.words) - 1
     em_ascent = t.em_ascent or t.ascent / max(t.size, 1e-6)
     parts = []
-    for i, (w, (dx, letter, size, dy), c) in enumerate(zip(t.words, word_places(t), colours)):
+    places = word_places(t)
+    for i, (w, (dx, letter, size, dy), c) in enumerate(zip(t.words, places, colours)):
         st, down = [f"left:{px(dx)}"], dy
         if abs(size - t.size) >= 0.005:
             # Chrome rounds the ascent of line-height: normal; keep the baseline.
@@ -267,7 +275,8 @@ def words_html(t, style, depth):
             st.append(f"color:{rgb(c)}")
         text, space = escape(w.text), " " if i < last else ""
         if t.rules and t.rules[i]:
-            text, space = ruled_html(t.rules[i], text, space, round(t.baseline) + down)
+            text, space = ruled_html(t.rules[i], text, space, round(t.baseline) + down, c,
+                                     round(em_ascent * size), places[i + 1][0] - dx if i < last else None)
         parts.append(f'<span class="w" style="{";".join(st)}">{text}{space}</span>')
     return "  " * depth + f'<{t.tag} class="t" style="{";".join(style)}">{"".join(parts)}</{t.tag}>\n'
 

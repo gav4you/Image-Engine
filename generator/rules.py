@@ -24,6 +24,9 @@ OPEN = 0.5         # the same for a line under the word, whose letters end above
 THIN = 0.05        # least a line's thickness; a hairline under a large heading is an ornament
 THICK = 0.16       # most a line's thickness, as a share of the word's height
 REACH = 0.35       # how far under a word's ink its line may lie, as a share of its height
+FEET = 0.06        # most of an underline that letters may stand on, as a share of its width, and more per descender
+DESCEND = set("gjpqyQJ,;()[]{}|/\\$@_ç§µ")   # characters that go below the line of the letters
+BARS = set("4AHEFBPRe-–—=+~±€")               # characters with a bar of their own near the middle
 PAST = 0.35        # how far a line may run on past its words, as a share of the height
 
 
@@ -44,13 +47,24 @@ def runs(flags):
     return list(zip(edges[::2].tolist(), edges[1::2].tolist()))
 
 
+def feet(word, share, a, b):
+    """Whether an underline in rows [a, b) is only the letters' own feet, as in "22" or "LEE".
+
+    Letters stand above their line; what does reach it goes on below it. `share` holds the word's own columns.
+    """
+    above, below = share[a - 1] >= INK, share[b] >= INK
+    near = max(1, round(0.12 * (word.ink[3] - word.ink[1])))
+    beyond = np.convolve(below, np.ones(2 * near + 1), "same") > 0.5
+    return (above & ~beyond).mean() > FEET * (1 + sum(c in DESCEND for c in word.text))
+
+
 def find(word, source):
     """The line under or through a measured word, or None."""
     if not any(c.isalnum() for c in word.text):
         return None
     x0, y0, x1, y1 = word.ink
     high, wide = y1 - y0, x1 - x0
-    if high < 6 or wide < 1.2 * high:
+    if high < 6 or wide < 0.9 * high:
         return None
     ink = np.array(word.color, float) - word.background
     size = float(ink @ ink)
@@ -67,8 +81,10 @@ def find(word, source):
         level = ((a + b) / 2) / high
         whole = row[a:b].min() >= THROUGH
         if 0.25 <= level <= 0.75 and whole and len(word.text) > 1 and max(row[a - 1], row[b]) <= CLEAR:
+            if all(c in BARS for c in word.text):
+                continue
             kind = "s"
-        elif level > 0.75 and max(row[a - 1], row[b]) <= OPEN:
+        elif level > 0.75 and max(row[a - 1], row[b]) <= OPEN and not feet(word, share[:, x0:x1], a, b):
             kind = "u"
         else:
             continue
@@ -78,6 +94,11 @@ def find(word, source):
         for i in np.flatnonzero(share[a - 1, x0:x1] >= INK) if kind == "u" else ():
             between[max(0, i - near):i + near + 1] = False
         between[[0, -1]] = False                         # the line's ends may cover their pixels in part
+        if kind == "u" and word.text[-1] in ".,;:!?)":
+            # The full stop after a link has no line.
+            last = np.flatnonzero(line[x0:x1])[-1]
+            if x1 - x0 - last <= 0.6 * high:
+                between[last:] = False
         if not between.any() or not line[x0:x1][between].all():
             continue
         broken = max((q - p for p, q in runs(~line[x0:x1])), default=0)
@@ -139,8 +160,16 @@ def on(word, rule):
 
 
 def touches(word, rule):
+    """Whether the word stands at the line, not below it as the lower number of a fraction does."""
     x0, y0, x1, y1 = word.ink
-    return x0 < rule.x[1] and x1 > rule.x[0] and y0 <= rule.bottom and y1 + REACH * (y1 - y0) >= rule.top
+    return x0 < rule.x[1] and x1 > rule.x[0] and (y0 + y1) / 2 < rule.top and y1 + REACH * (y1 - y0) >= rule.top
+
+
+def covers(a, b):
+    """Whether two words lie on the same ink: half of the smaller one's box or more."""
+    (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = a.ink, b.ink
+    both = max(min(ax1, bx1) - max(ax0, bx0), 0) * max(min(ay1, by1) - max(ay0, by0), 0)
+    return both >= 0.5 * min((ax1 - ax0) * (ay1 - ay0), (bx1 - bx0) * (by1 - by0))
 
 
 def fits(rule, words):
@@ -179,7 +208,14 @@ def take_off(source, words, read):
         return any(touches(w, rule) for rule in under)
     if under:
         # Only what stands at a line: other words can come out otherwise a second time.
-        words = [w for w in words if not beside(w)] + [w for w in read(Image.fromarray(clean)) if beside(w)]
+        first, words = [w for w in words if beside(w)], [w for w in words if not beside(w)]
+        again = [w for w in read(Image.fromarray(clean)) if beside(w) and not any(covers(w, o) for o in words)]
+        # A word that the second reading doesn't have stays as it was read first.
+        for w in first:
+            if not any(covers(w, o) for o in again):
+                tighten(w, clean)
+                again.append(w)
+        words += again
         lines = [rule for rule in lines if fits(rule, words)]
         clean = without(source, lines)
     for w in words:

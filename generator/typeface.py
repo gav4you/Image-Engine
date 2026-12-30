@@ -35,7 +35,6 @@ from fontTools import subset
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.transformPen import TransformPen
-from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables import ttProgram
@@ -93,12 +92,12 @@ LONGEST = 100      # lines of a weight that are all compared with each other
 FINE = 4           # places per pixel at which a letter is looked for (`place`)
 REACH = 0.45       # em; how far from its pen
 STRETCH = 0.2      # share of a letter's ink that a gap a tenth of an em off must win
+ASIDE = 0.02       # and the same for the word's first letter
 WIDER = (1.0, 0.65, 0.75, 0.87, 1.15, 1.3, 1.5)   # widths of a letter that are tried, the last for these only
 ROUND = "CDGOQ"
 WIDER_COST = 0.15  # and what another one than the font's must win, as a share of its ink
 CLAIM = 0.05       # em; what a letter may claim beyond the place where it touches the next
 BLANK = 0.35       # px of ink; a column with less is a gap between letters
-ASIDE = 0.02       # and the same for the word's first letter
 FULL_CONTRAST = 80.0   # ink-to-plate distance (RGB) at which a pixel counts fully
 
 POSITIONS_JS = r"""
@@ -302,10 +301,18 @@ def gap(ink, left, right, after=0.0):
 
 
 def after_first(word):
-    """The samples of a word's capitals after its first letter, or [] where it holds other letters."""
-    letters = [s for s in word if s.char.isalpha()]
-    whole = all(s.char.isalpha() or s.char in APOSTROPHES for s in word[:word.index(letters[-1])]) if letters else False
-    return letters[1:] if whole and all(s.char.isupper() for s in letters) else []
+    """The samples of a word's capitals that follow another one, or [] where it holds other letters.
+
+    The same ones as in `build_font`: an apostrophe may stand between the two, but no other sign.
+    """
+    if any(s.char.isalpha() and not s.char.isupper() for s in word):
+        return []
+    out = []
+    for i, s in enumerate(word[1:], 1):
+        before = word[i - 1] if word[i - 1].char not in APOSTROPHES or i < 2 else word[i - 2]
+        if s.char.isupper() and before.char.isupper():
+            out.append(s)
+    return out
 
 
 def small_capitals(words, maps, faces):
@@ -324,6 +331,8 @@ def small_capitals(words, maps, faces):
                 if any(s.char.islower() for s in word):
                     break
                 continue
+            if not all(s.char.isalpha() or s.char in APOSTROPHES + ".,:" for s in word):
+                continue                    # a bracket or a digit is as high as the first letter
             box, size = faces[first.weight].box(first.char), first.size
             wide = (box[2] - box[0]) * size / faces[first.weight].upem if box else 0.6 * size
             base = round(first.baseline)
@@ -360,6 +369,7 @@ def settle(samples, maps, faces):
     words = defaultdict(list)
     for s in samples:
         words[s.word].append(s)
+    drawn_glyph.cache_clear()               # it holds the faces of the last page
     small_capitals(list(words.values()), maps, faces)
     for word in words.values():
         if len(word) == 1:                  # its ink box has placed it
@@ -1059,7 +1069,9 @@ def kerning(font, left, right):
 def scaled_glyph(font, name, share):
     """Adds a copy of a glyph at a share of its size to `font`, as a small capital; returns its name."""
     glyf, new, pen = font["glyf"], f"{name}.small", TTGlyphPen(None)
-    glyf[name].draw(TransformPen(pen, (share, 0, 0, share, 0, 0)), glyf)
+    whole = DecomposingRecordingPen(font.getGlyphSet())      # an accented letter is made of two others
+    font.getGlyphSet()[name].draw(whole)
+    whole.replay(TransformPen(pen, (share, 0, 0, share, 0, 0)))
     font.setGlyphOrder(font.getGlyphOrder() + [new])
     glyf[new] = pen.glyph()
     glyf[new].recalcBounds(glyf)
@@ -1110,8 +1122,8 @@ def build_font(face, outlines, only=None, gaps=None, advances=None, small=1.0):
                 value = round(kerning(font, names[a[0]], names[b[0]]) + gaps.get((a, b), 0))
                 if value:
                     pairs.append((a, b, value))
-    if small < 1:
-        capitals = [c for c in names if c.isupper()]
+    capitals = [c for c in names if c.isupper()] if small < 1 else []
+    if capitals:
         for c in capitals:
             names[c + SMALLER] = scaled_glyph(font, names[c], small)
         every = " ".join(names[k] for k in names if k[0].isupper())
@@ -1515,6 +1527,8 @@ def own_letters(samples, maps, face, shared, drift):
     own = {char: contours for char, contours in own.items() if (high[char] >= SHORTER * as_a_rule).any()}
     k = [s.size / face.upem for s in samples]
     off, ends = [], []
+    inner = [0 < i < len(samples) - 1 and samples[i - 1].word == s.word == samples[i + 1].word
+             for i, s in enumerate(samples)]
     for s, c, scale in zip(samples, copies, k):
         points = own.get(s.char) or shared.get(s.char)
         move = (c if s.char in own else s).shift[0] if points and not s.doubtful else 0.0
@@ -1523,8 +1537,9 @@ def own_letters(samples, maps, face, shared, drift):
         x0, x1 = ((min(p[:, 0].min() for p in points), max(p[:, 0].max() for p in points)) if points
                   else (face.box(s.char) or (0, 0, 0, 0))[::2])
         ends.append((s.pen + x0 * scale, s.pen + x1 * scale))
-        if points and s.apart and s.char not in own and s.char.isalnum():
-            # A letter that stands alone in its columns is drawn inside them.
+        if points and s.apart and s.char not in own and s.char.isalnum() and inner[len(off) - 1]:
+            # A letter that stands alone in its columns is drawn inside them. A word's first
+            # and last letters have none of their own on the outer side.
             left, right = (e + off[-1] for e in ends[-1])
             if (left < s.lo - 1 or right > s.hi + 1) and right - left <= s.hi - s.lo:
                 off[-1] += (s.lo + s.hi - left - right) / 2
