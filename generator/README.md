@@ -219,12 +219,12 @@ drawing it in the same headless Chrome that scores the page.
    page, 82% that happen twice and 73% that happen three times, because then
    they speak for each other. It also doubts 3.0% of the letters that were
    read right; those are drawn plainly. A page with little text has few other
-   letters to compare with: on drawn pages of two lines 17 of 280 misreadings
+   letters to compare with: on drawn pages of two lines 42 of 557 misreadings
    got through although each happened once. The report lists all of them under
    `looks_like_another`.
    Letters that differ only in height ("c" and "C"), and "I" and "l", count as
-   one. A digit never counts as a letter: of 392 mix-ups such as "O" for "0" or
-   "l" for "1", drawn at 11 to 44px, 6 got through. Where two or three
+   one. A digit never counts as a letter: of 784 mix-ups such as "O" for "0" or
+   "l" for "1", drawn at 11 to 44px, 16 got through. Where two or three
    samples disagree (median registered error above 0.02), the first that is
    sound is used alone, or IESans if they are digits. A hanging "J" can put a whole line's baseline too
    low, so the baseline is judged against the face's other letters. Without
@@ -342,7 +342,7 @@ byte-identical to the ones built here.
 
 ## Results
 
-The generated rows are the CI run of 44d8c2f on 2026-12-30 with Chrome
+The generated rows are the CI run of 912eb13 on 2026-12-30 with Chrome
 158.0.8127.88, viewport 1536×864 at 1×, read with text-reader. A local run
 with Chrome 159.0.8154.112 gave the same MAE within 0.01. The prototype rows
 are local. The
@@ -350,10 +350,10 @@ references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 
 | Page | Kind | MAE | Raster coverage | Text recall | Matched text area | Text offset | Text colour ΔE00 | DOM text chars |
 |---|---|---|---|---|---|---|---|---|
-| Student `21320(7).webp` | generated | **3.088** | 27.3% | **93.9%** | 98.3% | **0.17 px** | **2.16** | 969 |
-| Teacher `21325(7).webp` | generated | **3.352** | 30.1% | **98.0%** | 99.2% | **0.71 px** | **2.52** | 1216 |
-| Rabbi `21326(1).webp` | engine test artifact (holdout) | **2.716** | 31.0% | **97.2%** | 99.3% | **0.21 px** | **1.92** | 897 |
-| Staff `21327(1).webp` | engine test artifact (holdout) | **3.223** | 29.5% | **96.2%** | 98.9% | **0.34 px** | **2.15** | 1330 |
+| Student `21320(7).webp` | generated | **3.088** | 27.3% | **93.9%** | 98.3% | **0.17 px** | **2.17** | 969 |
+| Teacher `21325(7).webp` | generated | **3.369** | 30.1% | **97.2%** | 99.3% | **0.96 px** | **2.54** | 1216 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **2.720** | 31.0% | **97.2%** | 99.3% | **0.21 px** | **1.92** | 897 |
+| Staff `21327(1).webp` | engine test artifact (holdout) | **3.247** | 29.5% | **95.7%** | 98.7% | **0.40 px** | **2.16** | 1330 |
 | Student v25 | hand-made prototype | 19.535 | 7.3% | 48.0% | 93.7% | 14.12 px | 4.60 | 1081 |
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.1% | 94.4% | 13.44 px | 5.10 | 1284 |
 
@@ -417,7 +417,7 @@ Tesseract, at 31–39 s a page here and 47–60 s on CI: OCR 2–3 s, segmentati
 text fitting 9–10 s, word moves 5–6 s, rebuilding the lettering 8–11 s and
 evaluation 5–8 s. Each page is 1.2–1.5 MB because the images are lossless
 and each line has its own embedded font; with one font for each typeface it
-was 0.9–1.0 MB. Rebuilding the lettering with text-reader takes 34–52 s,
+was 0.9–1.0 MB. Rebuilding the lettering with text-reader takes 37–73 s,
 against about 11 s before. A page has 36–41 containers, 62–96 images and 75–113 text lines.
 
 Splitting each page's error by region shows where the rest of the MAE is.
@@ -448,7 +448,7 @@ not read, or were read and then dropped.
 | Narrow faces, typefaces told apart, sharper tracing, new glyph checks | 3.961 / 91.8% | 4.489 / 95.9% | 3.534 / 96.5% | 4.420 / 94.8% |
 | Signs and dashes beside words are text, harder checks on digits | 3.961 / 91.8% | 4.474 / 95.1% | 3.628 / 96.5% | 4.420 / 94.8% |
 | Boxes from edges and outlines instead of a colour split | 3.798 / 96.4% | 4.208 / 96.3% | 3.432 / 95.2% | 4.152 / 96.2% |
-| Letters, thickness and gaps for each line | **3.088** / 93.9% | **3.352** / 98.0% | **2.716** / 97.2% | **3.223** / 96.2% |
+| Letters, thickness and gaps for each line | **3.088** / 93.9% | **3.369** / 97.2% | **2.720** / 97.2% | **3.247** / 95.7% |
 
 Each cell is MAE / text recall. The start row's recall is rescored with the
 in-line "&" counted, which changes it by up to 0.3 points from the table at
@@ -456,7 +456,8 @@ in-line "&" counted, which changes it by up to 0.3 points from the table at
 Text recall was not measured for every step.
 In the boxes step the mean text offset grew on Teacher (0.68 to 1.16 px) and
 Rabbi (0.49 to 0.87 px) and fell on the other two; the cause was not looked
-for. In the last step it fell on all four. Student's text recall fell by 2.5
+for. In the last step it fell on three
+and rose on Staff (0.37 to 0.40 px). Student's text recall fell by 2.5
 points there, while by the word score of `proof/` it lost no word.
 
 Taken apart, the per-word moves did nearly all of the second row's gain.
@@ -704,8 +705,8 @@ like the design's. All columns are read with text-reader. "First" is d577861,
 
 | Pages | First | Boxes | Now |
 |---|---|---|---|
-| 29 practice pages from open-source templates | 1863 of 1949 (95.6%) | 1877 (96.3%) | **1888 (96.9%)** |
-| 7 bourbon-shop pages with serif lettering | 1094 of 1137 (96.2%) | 1096 (96.4%) | **1101 (96.8%)** |
+| 29 practice pages from open-source templates | 1863 of 1949 (95.6%) | 1877 (96.3%) | **1886 (96.8%)** |
+| 7 bourbon-shop pages with serif lettering | 1094 of 1137 (96.2%) | 1096 (96.4%) | **1100 (96.7%)** |
 | 4 dashboard designs | 760 of 783 (97.1%) | **761 (97.2%)** | 759 (96.9%) |
 
 The "boxes" column was scored just before that change's last small edit.
@@ -714,22 +715,24 @@ The words still wrong now, by what is wrong with them:
 | Fault | Practice | Bourbon shops | Dashboards |
 |---|---|---|---|
 | Left in the picture | 29 | 7 | 13 |
-| Drawn badly | 14 | 15 | 3 |
+| Drawn badly | 16 | 16 | 3 |
 | Moved | 7 | 9 | 2 |
 | Missing | 7 | 1 | 0 |
 | Misread | 2 | 4 | 4 |
 | Another letter's shape | 0 | 0 | 2 |
 | Wrong colour | 2 | 0 | 0 |
-| *Icon with a word drawn wrong* | 3 | 0 | 0 |
+| *An icon read as text* | 3 | 0 | 0 |
 | *On the page but not in the design* | 15 | 17 | 1 |
 
 The last two rows are not part of the word counts above it.
 
-Against the "boxes" column five pages lost words: gentelella-chartjs,
-personal-projects, soft-ui-dashboard-billing, ef-acquire and Rabbi one each,
-and Teacher two. The score forgives letters that are only slightly uneven, so
-most of what this step changed shows in the mean error, which fell on every
-page, and not in the words.
+Against the "boxes" column seven pages lost words: gentelella-chartjs,
+one-page-wonder-index, personal-projects, soft-ui-dashboard-billing,
+ef-acquire and Rabbi one each, and Teacher two. The score forgives letters that are only slightly uneven, so
+most of what this step changed shows in the mean error and not in the words.
+It fell on 38 of the 40 pages, and rose on one-page-wonder-index (0.66 to
+0.75) and resume-index (0.47 to 0.50), where a right "g" and "O" in large
+headings were doubted and drawn plainly.
 These pages were used to find and tune the fixes, so they don't show how
 the generator does on designs it has never seen. Seven more pages of the
 bourbon shops, and 30 of the templates, are kept unseen for that.
@@ -803,7 +806,7 @@ Faults that change what the page says:
 - **A misread letter can still be hidden**, drawn like the picture's while the
   text is wrong. Of made-up misreadings about 3 in 100 get through where
   one happens once on a page, 18 in 100 where it happens twice and 27 in 100
-  where it happens three times (see step 7), and about 6 in 100 on a page of
+  where it happens three times (see step 7), and about 8 in 100 on a page of
   only two lines. "c" for "C" and "I" for "l" always get through, because they
   are drawn alike.
 - **Two digits far apart can be read as one number**: "7 9" in very small
@@ -829,7 +832,8 @@ Faults of lettering:
   weighed on its own, so in Staff's "Staff Operations • Support • Coordinate
   • Deliver" the third is bolder than the others.
 - **A doubted letter can stand out.** It is drawn in IESans where the line has
-  no other of its kind: the "F" of a serif "FURY", the "Q" of "ACQUIRE".
+  no other of its kind: the "F" of a serif "FURY", the "Q" of "ACQUIRE", the
+  "g" of a 92px "Page".
 - **Small capitals are drawn wrong.** A larger first capital ("Seven", "One",
   "Eternity.") comes out as small as the others or cut.
 - **A comma is lost** between two words of one line on a bourbon-shop page.

@@ -1891,6 +1891,18 @@ class RebuildTests(unittest.TestCase):
         fonts, report = typeface.rebuild(browser, "", ink, np.full_like(ink, 255), texts=[text])
         self.assertEqual({k[1] for k in fonts if isinstance(k, tuple)}, {400, 700})
 
+    def test_a_letter_that_lost_its_tail_is_not_used(self):
+        """Small print can lose the end of a "y", which leaves a "v"."""
+        face = typeface.Face(400)
+        for clip in (False, True):
+            browser, ink = self.line_of_text("yoyo eye", "yoyo eye", 24)
+            if clip:
+                ink[41:] = 255
+            maps = {(0, 0, 0): typeface.alpha_map(np.float32(ink), np.full_like(ink, 255, np.float32), (0, 0, 0))}
+            own = typeface.own_letters(typeface.positions(browser), maps, face, {}, 0.0)[0]
+            self.assertIn("o", own)
+            self.assertEqual("y" in own, not clip)
+
     def test_a_small_line_keeps_the_digits_of_the_page(self):
         shown = "A1 proof 86.8 volume 750 ml"
         for size, digits in ((12, False), (20, True)):
