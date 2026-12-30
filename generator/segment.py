@@ -978,12 +978,13 @@ def sharp_line(plate, c, side, strong=40, widest=4):
 
 
 def round_line(plate, c, reach=4):
-    """The (width, colour) of a line around a very round box, such as a ring, or None.
+    """The (width, colour, out) of a line around a very round box, such as a ring, or None.
 
     No side of it is straight, so a row of pixels beside the box crosses the
     line instead of following it. Here it is measured across, all the way
     round. The line's whole strength counts: one that lies between two rows of
-    pixels is as strong as both together.
+    pixels is as strong as both together. Of the lines that could be drawn, the
+    one that comes nearest to the picture counts, `out` pixels outside the box.
     """
     x0, y0, x1, y1 = c.box
     h, w = plate.shape[:2]
@@ -999,17 +1000,29 @@ def round_line(plate, c, reach=4):
     look = cv2.remap(plate.astype(np.float32), (px[:, None] + nx[:, None] * across).astype(np.float32),
                      (py[:, None] + ny[:, None] * across).astype(np.float32), cv2.INTER_LINEAR)
     inside, outside = np.median(look[:, :3], axis=1), np.median(look[:, -3:], axis=1)
-    t = np.linspace(0, 1, len(across))[None, :, None]
-    over = look - (inside[:, None] * (1 - t) + outside[:, None] * t)
-    total = np.median(over.sum(axis=1) * step, axis=0)
-    peak = np.percentile(np.abs(over).max(axis=(1, 2)), 90)
-    if peak < 8 or np.abs(total).max() < 0.4 * peak:
-        return None
-    width = max(1, int(round(np.abs(total).max() / peak)))
-    if width > 4:
-        return None
-    ground = (np.median(inside, axis=0) + np.median(outside, axis=0)) / 2
-    return width, tuple(float(v) for v in np.clip(ground + total / width, 0, 255))
+    box = np.ones(int(1 / step)) * step
+    soft = np.convolve(np.convolve(box, box), (0.5, 0.5))
+
+    def miss(line):
+        """How far the box's outline is from the picture with this line drawn."""
+        width, colour, out = line
+        # A pixel is the average of its area, and it is read between pixels.
+        outer, inner = (np.convolve(np.pad(np.clip((across - edge) / step + 0.5, 0, 1), 8, "edge"), soft, "same")
+                        [8:-8][None, :, None] for edge in (out, out - width))
+        drawn = inside[:, None] * (1 - inner) + np.array(colour) * (inner - outer) + outside[:, None] * outer
+        return np.abs(drawn - look).mean() * (1 + 0.2 * width)      # rather thin and strong than wide and pale
+
+    lines = [c.border + (0,)] if c.border else []
+    for out in (0, 1, 2):
+        over = look - np.where((across < out)[None, :, None], inside[:, None], outside[:, None])
+        totals = over.sum(axis=1) * step
+        total = np.median(totals, axis=0)
+        k = int(np.abs(total).argmax())
+        peak = np.percentile(np.abs(over[..., k]).max(axis=1), 90)
+        if peak >= 8 and abs(total[k]) >= 0.4 * peak:
+            lines += [(n, tuple(float(v) for v in np.clip(np.median(inside + totals / n, axis=0), 0, 255)), out)
+                      for n in (1, 2, 3, 4) if abs(total[k]) <= 1.5 * n * peak]
+    return min(lines, key=miss, default=None)
 
 
 def add_lines(plate, roots):
@@ -1051,7 +1064,10 @@ def add_lines(plate, roots):
                     c.sides[side] = bar
         least = min(c.box[2] - c.box[0], c.box[3] - c.box[1])
         if c.border and c.kind == "box" and not c.sides and least >= 12 and min(c.radius) > 0.4 * least:
-            c.border = round_line(plate, c) or c.border
+            width, colour, out = round_line(plate, c) or c.border + (0,)
+            c.border = width, colour
+            c.box = tuple(v + (out if j > 1 else -out) for j, v in enumerate(c.box))
+            c.radius = tuple(r + out for r in c.radius)
         if c.border and c.kind == "box":
             for i, side in enumerate(SIDES):
                 line = sharp_line(plate, c, side)
@@ -2165,26 +2181,30 @@ def touch_ups(plate, shown, roots, glyphs=None, weak=12, plain=24, least=360, lo
     out = []
     for i in np.unique(top[wrong]):
         c = order[i] if i >= 0 else None
-        here = wrong & (top == i)
+        X0, Y0, X1, Y1 = c.box if c else (0, 0, plate.shape[1], plate.shape[0])
+        X0, Y0 = max(0, X0 - 4), max(0, Y0 - 4)
+        spot = slice(Y0, Y1 + 4), slice(X0, X1 + 4)
+        here, off = wrong[spot] & (top[spot] == i), diff[spot]
         near = cv2.morphologyEx(here.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
         lab, _ = ndi.label(near, structure=np.ones((3, 3)))
         for k, sl in enumerate(ndi.find_objects(lab), start=1):
             part = (lab[sl] == k) & here[sl]
-            strong = part & (diff[sl] > plain)
+            strong = part & (off[sl] > plain)
             # A line is seen at half that difference, if it is long.
-            if max(part.shape) < long and (strong.sum() < 6 or diff[sl][strong].sum() < least):
+            if max(part.shape) < long and (strong.sum() < 6 or off[sl][strong].sum() < least):
                 continue
             if c is not None and part.sum() > most * c.area:
                 continue
             for x0, y0, x1, y1 in tight(part, sl[1].start, sl[0].start):
                 seen = part[y0 - sl[0].start:y1 - sl[0].start, x0 - sl[1].start:x1 - sl[1].start]
                 clear = np.where(seen, 255, 0).astype(np.uint8)
-                picture = np.dstack([plate[y0:y1, x0:x1] * (clear > 0)[..., None], clear])
-                out.append(((x0, y0, x1, y1), c, picture))
+                box = (x0 + X0, y0 + Y0, x1 + X0, y1 + Y0)
+                picture = np.dstack([plate[box[1]:box[3], box[0]:box[2]] * (clear > 0)[..., None], clear])
+                out.append((box, c, picture))
     return out
 
 
-def as_line(picture, thick=4, short=12, tol=10, share=0.9):
+def as_line(picture, thick=4, short=12, tol=10, share=0.9, gap=2):
     """The CSS background that draws a touch-up which is a straight line of even colour, or None."""
     h, w = picture.shape[:2]
     if min(h, w) > thick or max(h, w) < short:
@@ -2199,6 +2219,9 @@ def as_line(picture, thick=4, short=12, tol=10, share=0.9):
         return None
     off = np.abs(pixels - np.array(rows)[:, None]).max(axis=2) > tol
     if (off & ~clear).mean() > 1 - share:
+        return None
+    # A longer piece in another colour, a gap or an end that fades is seen.
+    if ndi.binary_opening((off | clear).any(axis=0), np.ones(gap + 1)).any():
         return None
     if len(rows) == 1:
         return rgb(rows[0])

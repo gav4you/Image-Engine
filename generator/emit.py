@@ -247,8 +247,10 @@ def words_html(t, style, depth):
 
 
 def children_html(rasters, containers, texts, depth):
-    out = [raster_html(r, depth) for r in rasters]
+    out = [raster_html(r, depth) for r in rasters if not r.holder]
     out += [container_html(c, depth) for c in sorted(containers, key=lambda c: -c.area)]
+    # A touch-up is clear wherever a box lies on top, but it covers that box's shadow.
+    out += [raster_html(r, depth) for r in rasters if r.holder]
     out += [text_html(t, depth) for t in sorted(texts, key=lambda t: (t.box[1], t.box[0]))]
     return "".join(out)
 

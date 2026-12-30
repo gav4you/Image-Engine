@@ -12,6 +12,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -296,6 +297,20 @@ class BoxTests(unittest.TestCase):
         self.assertEqual(ring.sides, {})
         width, colour = ring.border
         self.assertLess(abs(width * (247 - colour[0]) - 1.5 * (247 - 37)), 50)
+
+    def test_a_ring_on_whole_pixels_keeps_its_colour(self):
+        big = np.full((60 * 8, 60 * 8, 3), 255, np.uint8)
+        for inset, colour in ((0, (37, 99, 235)), (2, (189, 208, 249))):
+            low, high = 8 * (6 + inset), 8 * (54 - inset)
+            mask = segment.round_rect_mask(high - low, high - low, ((high - low) / 2,) * 4)
+            big[low:high, low:high][mask] = colour
+        img = canvas((255, 255, 255), (60, 60))
+        img[:] = cv2.resize(big, (60, 60), interpolation=cv2.INTER_AREA)
+        for border in (None, (2, (37, 99, 235))):
+            ring = segment.Container((6, 6, 54, 54), segment.Fill("solid", (189, 208, 249)), (24.0,) * 4, border=border)
+            width, colour, out = segment.round_line(img, ring)
+            self.assertEqual((width, out), (2, 0))
+            self.assertLess(np.abs(np.array(colour) - (37, 99, 235)).max(), 10)
 
     def test_a_card_ends_above_its_shadow(self):
         # The shadow is over 13px below the card, where the page is lighter
@@ -774,6 +789,11 @@ class TouchUpTests(unittest.TestCase):
         fades[..., :3] = np.linspace(0, 200, 90)[None, :, None]
         self.assertIsNone(segment.as_line(fades))
         self.assertIsNone(segment.as_line(np.full((20, 90, 4), 255, np.uint8)))
+        for piece in (slice(0, 4), slice(40, 44), slice(86, 90)):      # another colour, or a gap
+            for value in ((220, 38, 38, 255), (0, 0, 0, 0)):
+                other = picture.copy()
+                other[:, piece] = value
+                self.assertIsNone(segment.as_line(other))
         line = emit.Raster((10, 20, 100, 21), None, paint="#c89628")
         self.assertIn("background:#c89628", emit.document("#fff", [], [line], []))
         self.assertNotIn("<img", emit.document("#fff", [], [line], []))
@@ -791,6 +811,27 @@ class TouchUpTests(unittest.TestCase):
         self.plate[700:720, 600:700] = (90, 90, 90)
         paint_round_rect(self.plate, self.card.box, 12, (225, 225, 225))
         self.assertEqual(segment.touch_ups(self.plate, self.shown, [self.card], glyphs), [])
+
+    def test_a_touch_up_is_painted_over_the_shadow_of_a_card(self):
+        from PIL import Image
+        line = emit.Raster((60, 310, 700, 311), Image.new("RGBA", (640, 1)), holder=(None,), paint="#c89628")
+        photo = emit.Raster((600, 100, 700, 200), Image.new("RGB", (100, 100)))
+        roots = emit.attach([self.card], [line, photo], [])[0]
+        html = emit.children_html(roots, [self.card], [], 0)
+        self.assertLess(html.index("<img"), html.index('class="c"'))
+        self.assertLess(html.index('class="c"'), html.index("#c89628"))
+
+    def test_many_cards_on_a_tall_page_are_quick(self):
+        plate = canvas(size=(6000, 1536))
+        cards = [segment.Container((x, y, x + 60, y + 40), segment.Fill("solid", (255, 255, 255)), (4.0,) * 4)
+                 for y in range(20, 5900, 100) for x in range(20, 1400, 200)]
+        shown = plate.copy()
+        for c in cards:
+            x0, y0, x1, y1 = c.box
+            plate[y0 + 20, x0 + 4:x1 - 4] = 0
+        started = time.process_time()
+        self.assertEqual(len(segment.touch_ups(plate, shown, cards)), len(cards))
+        self.assertLess(time.process_time() - started, 10)
 
     def test_a_picture_with_a_holder_is_drawn_in_it(self):
         inner = segment.Container((200, 150, 400, 250), segment.Fill("solid", (240, 240, 240)), (0.0,) * 4)
@@ -1301,6 +1342,12 @@ class ReaderTests(unittest.TestCase):
         cv2.circle(img, (200, 127), 7, (204, 139, 36), -1)
         for box in ((55, 30, 335, 140), (55, 34, 335, 134)):
             self.assertEqual(ocr.snap_word(img, box, [], 7)[0], (60, 40, 326, 110))
+        # An underscore stands beside the letters, not under them.
+        word = canvas((255, 255, 255), (120, 400))
+        for x in (60, 100, 240, 280):
+            word[30:80, x:x + 30] = 20
+        word[88:91, 140:230] = 20
+        self.assertEqual(ocr.snap(word, (55, 20, 315, 100)), (60, 30, 310, 91))
         # A line that is all there is, such as a dash, is ink.
         img[40:110] = 0
         img[70:73, 100:140] = 255

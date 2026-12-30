@@ -449,6 +449,11 @@ def off_the_rule(stats, keep, h):
         middle = sum(rows(i)) / 2
         if any(rows(k)[0] <= middle <= rows(k)[1] for k in letters):
             continue
+        # An underscore has letters beside it, not over it.
+        over = sum(max(0, min(stats[i, 0] + wide, stats[k, 0] + stats[k, 2]) - max(stats[i, 0], stats[k, 0]))
+                   for k in letters)
+        if over < 0.3 * wide:
+            continue
         keep = [k for k in keep if k in letters or not rows(k)[0] <= middle <= rows(k)[1]]
     return keep
 
