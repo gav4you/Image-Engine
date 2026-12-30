@@ -1718,6 +1718,199 @@ class RebuildTests(unittest.TestCase):
         broken = self.rebuild([("l", self.stem(gap=3)), same[0]])
         self.assertAlmostEqual(self.width(broken[2]), self.width(self.rebuild(same[:1])[2]), delta=12)
 
+    def test_every_stroke_keeps_the_ink_the_picture_has(self):
+        # A thin bar needs a low coverage to be traced; the stems must not grow with it.
+        grid = np.zeros((60, 60), np.float32)
+        grid[10:50, 10:18] = grid[10:50, 40:48] = 1
+        grid[28:30, 10:48] = 1
+        blurred = cv2.GaussianBlur(grid, (0, 0), 2.5)
+        t = typeface.Template("H", 400, blurred, np.ones_like(grid), (0, 0), 1, 4.0, size=16, plain=blurred)
+        big = cv2.resize(blurred, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        low = big >= 0.3
+        thin = typeface.thinned(t, low)
+        ink = 4 * float(blurred.sum())
+        self.assertGreater(low.sum(), 1.15 * ink)
+        self.assertLess(thin.sum(), 1.08 * ink)
+        self.assertEqual(typeface.pieces(thin), typeface.pieces(low))
+        self.assertTrue(thin[:, 58].any())
+
+    def test_a_line_has_letters_and_gaps_of_its_own(self):
+        """Two lines of one face, the second bolder and its letters further apart."""
+        from PIL import Image, ImageDraw, ImageFont
+        import io
+        size, words = 40, ("name", "mean")
+        plain, bold = (ImageFont.truetype(io.BytesIO(typeface.Face(w).ttf), size) for w in (400, 800))
+        picture, nodes, texts = Image.new("L", (300, 200), 0), [], []
+        for row, (word, font) in enumerate(zip(words, (plain, bold))):
+            base, pen, chars = 60 + 90 * row, 30.0, []
+            for i, c in enumerate(word):
+                ImageDraw.Draw(picture).text((pen + row * i, base), c, font=font, fill=255, anchor="ls")
+                chars.append([c, pen, pen + plain.getlength(c) + 1])
+                pen += plain.getlength(c) + 1
+            nodes.append(dict(size=size, line=[30, base - 40, size], weight=400, color=[0, 0, 0], baseline=base, chars=chars))
+            texts.append(emit.Text([(word, (0, 0, 0))], 30, base, 400, size, ascent=40, box=(30, base - 40, 200, base),
+                                   words=[ocr.Word(word, (30, base - 40, 200, base), 95, 0)], spans=[(100, 140, 0, 350, 4)]))
+        ink = np.asarray(picture)[..., None].repeat(3, axis=2)
+
+        class Browser:
+            def fresh(self): pass                       # noqa: E704
+            def load(self, html): pass                  # noqa: E704
+            def evaluate(self, js): return nodes        # noqa: E704
+        fonts, report = typeface.rebuild(Browser(), "", 255 - ink, np.full_like(ink, 255), {}, texts)
+        self.assertEqual(report["looks_like_another"], [])
+        first, second = (typeface.Face(400, fonts[t.family, 400]) for t in texts)
+        self.assertNotEqual(texts[0].family, texts[1].family)
+        self.assertEqual({chr(c) for c in second.cmap}, set("mean"))
+
+        def ink_of(face):
+            uu, _, origin = typeface.grid(typeface.Face(400).box("n"), typeface.CELL)
+            return float(face.coverage("n", origin, uu.shape).sum())
+        self.assertGreater(ink_of(second), 1.25 * ink_of(first))
+        # Each letter of "mean" stands a pixel further off than the last; that is in the gaps or the outlines.
+        page = emit.font_faces([400], fonts)
+        self.assertIn(f'font-family:"{texts[1].family}"', page)
+        self.assertIn(f"{texts[1].family},IESans", emit.text_html(texts[1], 0))
+
+    def test_a_line_whose_samples_disagree_keeps_the_shared_letter(self):
+        """Two samples that are not one shape average into a letter drawn double."""
+        face = typeface.Face(400)
+        _, _, origin = typeface.grid(face.box("o"), typeface.CELL)
+        shape = typeface.grid(face.box("o"), typeface.CELL)[0].shape
+        ink = face.coverage("o", origin, shape).astype(np.float32)
+        one = typeface.Template("o", 400, ink, np.ones_like(ink), origin, 2, 6.0, size=20, plain=ink)
+        s = typeface.Sample("o", 400, 20.0, 10.0, 40.0, (0, 0, 0), 9.0, 22.0)
+        for singles, own in (([], True), ([one, one], False)):
+            with mock.patch.object(typeface, "templates", return_value=[typeface.replace(one, singles=singles)]), \
+                    mock.patch.object(typeface, "alone", return_value=None):
+                self.assertEqual("o" in typeface.own_letters([s], {}, face, {}, 0.0)[0], own)
+
+    def test_samples_that_only_lie_apart_are_laid_on_one_of_them(self):
+        from PIL import Image, ImageDraw, ImageFont
+        import io
+        face = typeface.Face(400)
+        font = ImageFont.truetype(io.BytesIO(face.ttf), 20)
+        for second, shift in (("a", 1.0), ("a", -1.5), ("s", None)):
+            picture = Image.new("L", (100, 60), 0)
+            pen = ImageDraw.Draw(picture)
+            pen.text((20, 40), "a", font=font, fill=255, anchor="ls")
+            big = Image.new("L", (800, 60 * 8), 0)
+            ImageDraw.Draw(big).text(((50 + (shift or 0)) * 8, 320), second, font=font.font_variant(size=160), fill=255, anchor="ls")
+            picture = np.maximum(np.asarray(picture), np.asarray(big.resize((100, 60), Image.BOX)))
+            ink = picture.astype(np.float32)[..., None].repeat(3, axis=2)
+            maps = {(0, 0, 0): typeface.alpha_map(255 - ink, np.full_like(ink, 255), (0, 0, 0))}
+            samples = [typeface.Sample("a", 400, 20.0, x, 40.0, (0, 0, 0), x - 1, x + 12) for x in (20.0, 50.0)]
+            t = typeface.Template("a", 400, None, None, None, 2, 5.0, singles=[None, None])
+            with mock.patch.object(typeface, "outline", return_value=["contours"]):
+                got = typeface.alone(t, samples, maps, face, 0.0)
+            self.assertEqual(got, None if shift is None else ["contours"])
+            if shift is not None:
+                self.assertAlmostEqual(samples[1].shift[0], shift, delta=0.3)
+
+    def test_gaps_are_added_to_the_kerning(self):
+        face = typeface.Face(400)
+        name = {c: face.cmap[ord(c)] for c in "AVo"}
+        before = typeface.kerning(face.font, name["A"], name["V"])
+        self.assertLess(before, 0)
+        font = typeface.Face(400, typeface.build_font(face, {}, set("AVo"), {("A", "V"): 100.0, ("o", "A"): 7.0}))
+        self.assertEqual(typeface.kerning(font.font, name["A"], name["V"]), before + 100)
+        self.assertEqual(typeface.kerning(font.font, name["V"], name["A"]), typeface.kerning(face.font, name["V"], name["A"]))
+        self.assertEqual(sorted(map(chr, font.cmap)), ["A", "V", "o"])
+
+    def test_a_letter_that_looks_like_another_is_not_traced(self):
+        """An "e" that was read as "c" must not be drawn as an "e", or nobody sees the wrong text."""
+        from PIL import Image, ImageDraw, ImageFont
+        import io
+        from pathlib import Path
+        serif = Path("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf")
+        drawn = [typeface.Face(w).ttf for w in (400, 800)] + ([serif.read_bytes()] if serif.exists() else [])
+        shown = "science nation place fever Fast East HANDS"
+        for number, source in enumerate(drawn):
+            # A page of 35 letters in a serif typeface holds too little to tell its "E" from its "F".
+            for wrong in ("", "ec", "ce", "nh", "ao", "EF")[:5 if number == 2 else 6]:
+                said = shown if not wrong else shown.replace(wrong[0], wrong[1], 1)
+                font = ImageFont.truetype(io.BytesIO(source), 18)
+                picture, chars, pen = Image.new("L", (640, 60), 0), [], 20.0
+                for a, b in zip(shown, said):
+                    ImageDraw.Draw(picture).text((pen, 40), a, font=font, fill=255, anchor="ls")
+                    chars.append([b, pen, pen + font.getlength(a)])
+                    pen += font.getlength(a)
+                node = dict(size=18, line=[20, 20, 18], weight=400, color=[0, 0, 0], baseline=40, chars=chars)
+
+                class Browser:
+                    def evaluate(self, js): return [node]           # noqa: E704
+                samples = typeface.positions(Browser())
+                ink = np.asarray(picture, np.float32)[..., None].repeat(3, axis=2)
+                found = typeface.misread(samples, {(0, 0, 0): typeface.alpha_map(255 - ink, np.full_like(ink, 255), (0, 0, 0))})
+                at = shown.replace(" ", "").index(wrong[0]) if wrong else None
+                if wrong:
+                    self.assertIn(at, found, (number, wrong))
+                # A right letter may be doubted too, such as the one that the wrong one looks like.
+                self.assertLessEqual(len(found), 3, (number, wrong))
+
+    def line_of_text(self, shown, said, size=18, weights=None):
+        """Samples of a line drawn in IESans as `shown` and read as `said`, and its ink."""
+        from PIL import Image, ImageDraw, ImageFont
+        import io
+        picture, nodes, pen = Image.new("L", (1000, 60), 0), [], 20.0
+        for a, b, weight in zip(shown, said, weights or [400] * len(shown)):
+            font = ImageFont.truetype(io.BytesIO(typeface.Face(weight).ttf), size)
+            ImageDraw.Draw(picture).text((pen, 40), a, font=font, fill=255, anchor="ls")
+            if not nodes or nodes[-1]["weight"] != weight:
+                nodes.append(dict(size=size, line=[20, 20, size], weight=weight, color=[0, 0, 0], baseline=40, chars=[]))
+            nodes[-1]["chars"].append([b, pen, pen + font.getlength(a)])
+            pen += font.getlength(a)
+
+        class Browser:
+            def fresh(self): pass                       # noqa: E704
+            def load(self, html): pass                  # noqa: E704
+            def evaluate(self, js): return nodes        # noqa: E704
+        return Browser(), 255 - np.asarray(picture)[..., None].repeat(3, axis=2)
+
+    def test_a_digit_read_as_a_letter_is_not_traced(self):
+        shown = "Oslo 2019 Il lot 1160 Ohio 10 mg"
+        for at, char in ((6, "O"), (6, "o"), (7, "I"), (7, "l")):
+            said = shown[:at] + char + shown[at + 1:]
+            browser, ink = self.line_of_text(shown, said)
+            maps = {(0, 0, 0): typeface.alpha_map(np.float32(ink), np.full_like(ink, 255, np.float32), (0, 0, 0))}
+            found = typeface.misread(typeface.positions(browser), maps)
+            self.assertIn(len(shown[:at].replace(" ", "")), found, said)
+
+    def test_other_letters_do_not_vouch_for_a_misread_one(self):
+        """With few letters of its kind on the page, the list of the nearest runs out of them."""
+        for at, char in ((5, "n"), (8, "c")):
+            shown = "born here"
+            browser, ink = self.line_of_text(shown, shown[:at] + char + shown[at + 1:])
+            maps = {(0, 0, 0): typeface.alpha_map(np.float32(ink), np.full_like(ink, 255, np.float32), (0, 0, 0))}
+            self.assertIn(at - 1, typeface.misread(typeface.positions(browser), maps), char)
+
+    def test_all_weights_of_a_line_get_a_font_or_none(self):
+        """A browser draws a weight that the line's family lacks in one that it has."""
+        shown, said = "Total:  ", "Total: x"           # nothing to trace the "x" from
+        browser, ink = self.line_of_text(shown, said, weights=[700] * 6 + [400] * 2)
+        text = emit.Text(runs=[(said, (0, 0, 0))], x=20.0, baseline=40.0, weight=700, size=18.0, ascent=20.0)
+        fonts, report = typeface.rebuild(browser, "", ink, np.full_like(ink, 255), texts=[text])
+        self.assertEqual({k[1] for k in fonts if isinstance(k, tuple)}, {400, 700})
+
+    def test_a_letter_that_lost_its_tail_is_not_used(self):
+        """Small print can lose the end of a "y", which leaves a "v"."""
+        face = typeface.Face(400)
+        for clip in (False, True):
+            browser, ink = self.line_of_text("yoyo eye", "yoyo eye", 24)
+            if clip:
+                ink[41:] = 255
+            maps = {(0, 0, 0): typeface.alpha_map(np.float32(ink), np.full_like(ink, 255, np.float32), (0, 0, 0))}
+            own = typeface.own_letters(typeface.positions(browser), maps, face, {}, 0.0)[0]
+            self.assertIn("o", own)
+            self.assertEqual("y" in own, not clip)
+
+    def test_a_small_line_keeps_the_digits_of_the_page(self):
+        shown = "A1 proof 86.8 volume 750 ml"
+        for size, digits in ((12, False), (20, True)):
+            browser, ink = self.line_of_text(shown, shown, size)
+            text = emit.Text(runs=[(shown, (0, 0, 0))], x=20.0, baseline=40.0, weight=400, size=float(size), ascent=20.0)
+            own = typeface.rebuild(browser, "", ink, np.full_like(ink, 255), texts=[text])[1]["own_letters"]
+            self.assertEqual(any(c.isdigit() for c in "".join(own.values())), digits, (size, own))
+
 
 def _browser_ready():
     if shutil.which("tesseract") is None:
