@@ -499,6 +499,9 @@ class BoxTests(unittest.TestCase):
         self.assertBox(found, (60, 60, 420, 360))
         strip = [((60, y, 420, 360), None, (0,) * 4) for y in (60, 106)]
         self.assertFalse(segment.reaches_past(img, strip[0][0], strip))
+        img[60:106] = page
+        img[60, 60:420] = img[60:106, 60] = img[60:106, 419] = (237, 241, 245)     # a faint line is one too
+        self.assertFalse(segment.reaches_past(img, strip[0][0], strip))
         img[60:106] = page                               # without the lines around it, it is the page
         self.assertTrue(segment.reaches_past(img, strip[0][0], strip))
 
@@ -781,13 +784,15 @@ class BoxTests(unittest.TestCase):
         segment.take_in_photos(img, [card], [(400, 300, 700, 446)])
         self.assertEqual(card.box, (400, 450, 700, 600))
 
-    def test_a_card_with_small_round_corners_below_a_photo_is_not_taken_in(self):
-        img = canvas((248, 250, 252))
-        img[30:140, 30:155] = np.random.default_rng(0).integers(0, 255, (110, 125, 3))
-        paint_round_rect(img, (30, 148, 155, 258), 4, (255, 255, 255))
-        card = segment.Container((30, 148, 155, 258), segment.Fill("solid", (255, 255, 255)), radius=(4,) * 4)
-        segment.take_in_photos(img, [card], [(30, 30, 155, 148)])
-        self.assertEqual(card.box, (30, 148, 155, 258))
+    def test_a_round_card_below_a_photo_is_not_taken_in(self):
+        for page, radius in (((248, 250, 252), 4), ((252, 252, 253), 12), ((255, 255, 255), 12)):
+            img = canvas(page)
+            img[30:140, 30:155] = np.random.default_rng(0).integers(0, 255, (110, 125, 3))
+            paint_round_rect(img, (30, 148, 155, 258), radius, (255, 255, 255))
+            card = segment.Container((30, 148, 155, 258), segment.Fill("solid", (255, 255, 255)), radius=(radius,) * 4)
+            with self.subTest(page=page, radius=radius):
+                segment.take_in_photos(img, [card], [(30, 30, 155, 148)])
+                self.assertEqual(card.box, (30, 148, 155, 258))
 
     def test_a_picture_of_one_row_has_no_sides(self):
         for shape in ((1, 9), (9, 1), (1, 1)):

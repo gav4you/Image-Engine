@@ -1299,12 +1299,12 @@ def reaches_past(plate, box, shapes, tol=3, step=10):
         parts = [plate[max(0, y0):max(0, y1), max(0, x0):max(0, x1)].reshape(-1, 3) for x0, y0, x1, y1 in (strip, past, b)]
         own = [np.median(part, axis=0) if len(part) else None for part in parts]      # nothing is past the picture's edge
         if own[1] is not None and np.abs(own[0] - own[1]).max() < step / 2 and np.abs(own[0] - own[2]).max() >= step \
-                and runs_on(plate, strip, side, step / 2):
+                and runs_on(plate, strip, side):
             return True
     return False
 
 
-def runs_on(plate, strip, side, step, reach=5):
+def runs_on(plate, strip, side, step=3, reach=5):
     """Whether what lies around runs on across both ends of a strip: no line or edge closes it there."""
     x0, y0, x1, y1 = strip
     if side % 2:
@@ -2204,8 +2204,12 @@ def take_in_photos(plate, roots, raster_boxes, off=6, least=24):
         x0, y0, x1, y1 = c.box
         if c.kind != "box" or c.border or min(x1 - x0, y1 - y0) < least:
             return
-        own = [np.abs(plate[y0 + 1, x].astype(np.int16) - c.fill.colour_at(x, y0 + 1, c.box)).max() <= 4
-               for x in (x0 + 2, x1 - 3)]
+        def like(x, at):
+            return np.abs(plate[y0 + 1, x].astype(np.int16) - c.fill.colour_at(at, y0 + 1, c.box)).max() <= 4
+
+        # A top corner in the card's colour isn't round, unless the page beside it has that colour too.
+        own = [like(x, x) and not like(min(max(beside, 0), plate.shape[1] - 1), x)
+               for x, beside in ((x0 + 2, x0 - 2), (x1 - 3, x1 + 1))]
         if min(c.radius[:2]) > 2 and (min(c.radius[:2]) < 8 or not any(own)):
             return                          # round at its top, so it begins there
         frame = c.parent.box if c.parent else (0, 0, plate.shape[1], plate.shape[0])
