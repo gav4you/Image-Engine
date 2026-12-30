@@ -177,8 +177,9 @@ drawing it in the same headless Chrome that scores the page.
    photo is not there twice. An icon lies the other way round: its crop also
    holds the colour of its button. It becomes clear where it shows just what
    lies beneath it (`lift`), so the button's own colour is seen, and can be
-   changed. A photo with a plain margin and pictures
-   larger than 100 by 100 pixels are left as they are.
+   changed. Pictures with an area above 100 by 100
+   pixels are left as they are, and so are most photos with a plain margin, but
+   some small round ones are made clear too and would fade on another colour.
    The page is then drawn with boxes and images and compared with the plate
    once more. A thin line that runs along a card, the edge of a photo beside
    one or a line that a box covers is still missing there. Each such place
@@ -613,9 +614,10 @@ So the page is built better, and looks about the same: with touch-ups the
 faults that can be seen hardly move, and on the seven pages there are two more
 (short lines along an edge, on three pages; one page has one less). Words right
 stay the same on every page. The mean error rises slightly, from 0.568 to 0.571,
-from 2.704 to 2.766 and from 1.874 to 1.899, and images cover a little less of
-the page (39.8% to 39.1% on the four designs). Most of the 27 boxes still
-wrong with touch-ups (19) are inside a picture. All these pages were used to
+from 2.704 to 2.766 and from 1.874 to 1.899, mostly because of the clear icon
+images, and images cover a little less of the page (32.7% to 31.5% on the four
+designs). Most of the 28 boxes still wrong with touch-ups (19) are inside a
+picture. All these pages were used to
 find and tune the rules, so they are no holdout.
 
 Teacher's hero photo stopped at y=306, but its soft lower edge runs under

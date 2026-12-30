@@ -727,7 +727,7 @@ class BoxTests(unittest.TestCase):
         img = canvas((255, 255, 255))
         photo = np.random.default_rng(0).integers(60, 230, (20, 30, 3)).astype(np.uint8)
         img[130:250, 120:260] = cv2.resize(photo, (140, 120), interpolation=cv2.INTER_CUBIC)
-        self.assertEqual(segment.lift(img, (100, 110, 280, 270), [], canvas((255, 255, 255))).shape[2], 3)
+        self.assertEqual(segment.lift(img, (100, 110, 280, 270), [], canvas((255, 255, 255)), largest=10**6).shape[2], 3)
 
     def test_a_part_of_a_photo_is_not_lifted(self):
         img = canvas((40, 40, 40))
@@ -837,10 +837,10 @@ class BoxTests(unittest.TestCase):
     def test_a_photo_or_a_picture_under_a_button_is_not_lifted(self):
         img = canvas((255, 255, 255))
         img[100:300, 100:400] = np.random.default_rng(0).integers(0, 200, (200, 300, 3))
-        self.assertEqual(segment.lift(img, (100, 100, 400, 300), [], canvas((255, 255, 255))).shape[2], 3)
+        self.assertEqual(segment.lift(img, (100, 100, 400, 300), [], canvas((255, 255, 255)), largest=10**6).shape[2], 3)
         img[100:200, 100:400] = 255
         button = segment.Container((150, 240, 250, 280), segment.Fill("solid", (0, 90, 200)))
-        self.assertEqual(segment.lift(img, (100, 100, 400, 300), [button], canvas((255, 255, 255))).shape[2], 3)
+        self.assertEqual(segment.lift(img, (100, 100, 400, 300), [button], canvas((255, 255, 255)), largest=10**6).shape[2], 3)
 
     def test_an_icon_does_not_grow_to_fill_its_button(self):
         button = segment.Container((100, 100, 140, 122), segment.Fill("solid", (30, 30, 30)))
