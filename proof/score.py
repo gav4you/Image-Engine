@@ -50,6 +50,7 @@ ALIKE, DOUBTFUL, BROKEN = 0.6, 0.71, 0.17
 LINE = 41                         # pixels along which a faint line is followed
 MOVES = ((0, 0), (0, 1), (0, -1), (1, 0), (-1, 0))     # not at all, or a pixel down or right
 SMALLEST = 40                     # pixels in a blemish
+DOT = 4                           # a mark no larger than this, such as the "·" in "SKU · 12"
 NEAR = 40                         # marks this close in one picture are one blemish
 ON_LINE = 16                      # a mark is on the outline of a box when it stays this close to it
 
@@ -246,7 +247,20 @@ def broken(truth, page, a, b, reach=2):
     return worst
 
 
+def tiny(b):
+    return max(b[2] - b[0], b[3] - b[1]) <= DOT
+
+
+def blank(truth, page, b):
+    """True where the page has nothing in the place of a dot: softening hides so small a loss."""
+    x0, y0, x1, y1 = whole(b, truth["size"], 2)
+    want, have = (np.ptp(q["frame"][y0:y1, x0:x1].astype(int), axis=(0, 1)).max() for q in (truth, page))
+    return have < 0.3 * want
+
+
 def damaged(truth, page, a, b):
+    if tiny(a):                                # it has no shape to compare
+        return False
     alike = likeness(truth, page, a, b)
     return alike < ALIKE or alike < DOUBTFUL and broken(truth, page, a, b) > BROKEN
 
@@ -288,7 +302,7 @@ def words(truth, page, seen, faults):
             continue
         wrong.append(b)
         x0, y0, x1, y1 = b
-        gone = seen[y0:y1, x0:x1].mean() > 0.15
+        gone = seen[y0:y1, x0:x1].mean() > 0.15 or tiny(b) and blank(truth, page, b)
         if spacing(t, T, P):                   # "Jan 7" as "Jan7": wrong text that can look right
             faults.append(fault("words", "misread", b, f"{t['text']} (space)", seen=gone))
         elif i in best:

@@ -55,6 +55,8 @@ def labelled(name, folder=HERE / "labels"):
     for kind in ("words", "boxes", "pictures"):
         truth[kind + "_known"] = kind in truth
         truth.setdefault(kind, [])
+    for w in truth["words"]:                  # the page's dashes and quotes are read like this too
+        w["text"] = scene.plain(w["text"])
     return truth
 
 

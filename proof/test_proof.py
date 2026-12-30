@@ -347,6 +347,28 @@ class PlantedFaults(unittest.TestCase):
         self.assertEqual((sum(f["seen"] for f in got["faults"]), got["seen_without"], got["touch_ups"]), (0, 1, 1))
         self.assertIn("Without the 1 touch-ups 1 faults", run.summary([got], "t", ["a"]))
 
+    def test_a_dot_may_be_a_pixel_off_but_not_gone(self):
+        dot = '<span style="position:absolute;left:%spx;top:560px;font:11px sans-serif;color:#71717a">·</span>'
+        right = self.look(add(dot % 500))
+        for where in (500, 501):
+            self.assertEqual(score.compare(right, self.look(add(dot % where)))["faults"], [], where)
+        got = score.compare(right, self.look(PAGE))["faults"]
+        self.assertEqual([(f["kind"], f["seen"]) for f in got], [("missing", True)])
+
+    def test_a_dot_of_two_pixels_is_a_word(self):
+        dot = '<span style="position:absolute;left:%spx;top:560px;font:11px sans-serif;color:%s">·</span>'
+        dots = [w["box"] for w in self.look(add(dot % (500.4, "#b8b8bf") + dot % (520, "#71717a")))["words"] if w["text"] == "·"]
+        self.assertEqual(len(dots), 2, dots)
+
+    def test_labels_and_pages_write_dashes_alike(self):
+        import json, tempfile
+        import run
+        with tempfile.TemporaryDirectory() as folder:
+            run.Image.new("RGB", (40, 20)).save(Path(folder) / "a.png")
+            words = [dict(text="free—“now”", box=[0, 0, 9, 9], colour=[0, 0, 0])]
+            (Path(folder) / "a.json").write_text(json.dumps(dict(picture="a.png", size=[40, 20], words=words)), encoding="utf-8")
+            self.assertEqual(run.labelled("a", Path(folder))["words"][0]["text"], 'free-"now"')
+
     def test_missing_emoji(self):
         self.only(PAGE.replace("&#x2705; Done", "<span style='visibility:hidden'>&#x2705;</span> Done"
                                .replace("<span style='", "<span style='position:static;")), "pictures", "damaged")
