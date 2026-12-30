@@ -1280,7 +1280,8 @@ def reaches_past(plate, box, shapes, tol=3, step=10):
     """Whether an outline runs past the side of a box that has the other three sides.
 
     A faint line beside a field can close with the lines above and below it.
-    Between the field's side and that line lies what is around the field.
+    Between the field's side and that line lies what is around the field, open at
+    both ends. The head of a card in the colour of the page has lines around it.
     """
     for b, _, _ in shapes:
         off = [abs(p - q) for p, q in zip(box, b)]
@@ -1295,11 +1296,23 @@ def reaches_past(plate, box, shapes, tol=3, step=10):
         else:
             strip = (min(box[side], b[side]), y0, max(box[side], b[side]), y1)
             past = (2 * box[side] - b[side], y0, box[side], y1) if side == 0 else (box[side], y0, 2 * box[side] - b[side], y1)
-        own = [np.median(plate[max(0, y0):y1, max(0, x0):x1].reshape(-1, 3), axis=0) if x1 > max(0, x0) and y1 > max(0, y0) else None
-               for x0, y0, x1, y1 in (strip, past, b)]
-        if own[1] is not None and np.abs(own[0] - own[1]).max() < step / 2 and np.abs(own[0] - own[2]).max() >= step:
+        parts = [plate[max(0, y0):max(0, y1), max(0, x0):max(0, x1)].reshape(-1, 3) for x0, y0, x1, y1 in (strip, past, b)]
+        own = [np.median(part, axis=0) if len(part) else None for part in parts]      # nothing is past the picture's edge
+        if own[1] is not None and np.abs(own[0] - own[1]).max() < step / 2 and np.abs(own[0] - own[2]).max() >= step \
+                and runs_on(plate, strip, side, step / 2):
             return True
     return False
+
+
+def runs_on(plate, strip, side, step, reach=5):
+    """Whether what lies around runs on across both ends of a strip: no line or edge closes it there."""
+    x0, y0, x1, y1 = strip
+    if side % 2:
+        plate, (x0, y0, x1, y1) = plate.transpose(1, 0, 2), (y0, x0, y1, x1)
+    quarter = (x1 - x0) // 4
+    lines = plate[:, x0 + quarter:x1 - quarter].astype(np.float32)
+    inside = np.median(lines[y0:y1].reshape(-1, 3), axis=0)
+    return all(np.abs(np.median(lines[max(0, e - reach):e + reach], axis=1) - inside).max() < step for e in (y0, y1))
 
 
 def set_apart(plate, c, around, least=5, near=6):
@@ -2156,10 +2169,10 @@ def drop_inside_rasters(roots, raster_boxes, share=0.05, small=3000, vague=12000
         return r[0] <= x0 and r[1] <= y0 and x1 <= r[2] and y1 <= r[3]
 
     def over(card, r):
-        """A card on a picture can reach past its edge, but doesn't hold it."""
+        """A card on a picture can reach past its edge, but doesn't hold it. A region is a part of the photo itself."""
         x0, y0, x1, y1 = card.box
         shared = max(0, min(x1, r[2]) - max(x0, r[0])) * max(0, min(y1, r[3]) - max(y0, r[1]))
-        return shared < 0.5 * (r[2] - r[0]) * (r[3] - r[1])
+        return inside(card, r) or card.kind == "box" and shared < 0.5 * (r[2] - r[0]) * (r[3] - r[1])
 
     out = []
     stack = [(c, None) for c in roots]
@@ -2193,7 +2206,7 @@ def take_in_photos(plate, roots, raster_boxes, off=6, least=24):
             return
         own = [np.abs(plate[y0 + 1, x].astype(np.int16) - c.fill.colour_at(x, y0 + 1, c.box)).max() <= 4
                for x in (x0 + 2, x1 - 3)]
-        if min(c.radius[:2]) > 2 and not any(own):
+        if min(c.radius[:2]) > 2 and (min(c.radius[:2]) < 8 or not any(own)):
             return                          # round at its top, so it begins there
         frame = c.parent.box if c.parent else (0, 0, plate.shape[1], plate.shape[0])
         if x0 <= frame[0] + 1 and x1 >= frame[2] - 1:
