@@ -16,6 +16,7 @@
 """
 import base64
 import re
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -265,11 +266,28 @@ def trusted(word):
     return len(word.text.lstrip("+±" + "".join(ocr.DASHES))) >= 2
 
 
+TALL = re.compile(r"[$€£%+−–.,:/#()-]*[A-IK-PR-Z0-9][A-IK-PR-Z0-9$€£%+−–.,:/#()-]*")
+TURNED = 0.35       # share of a word's usual width for its height; very narrow typefaces have 0.4 and more
+
+
+def turned(word, metrics):
+    """Whether a word runs up or down the picture, like the "NEW" along the rim of a round badge.
+
+    It can't be drawn as a line of text, and it would pull the words beside it out of place.
+    """
+    if len(word.text) < 3 or not TALL.fullmatch(word.text):
+        return False
+    left, right, up, down = metrics(word.text, 400)[:4]
+    x0, y0, x1, y1 = word.ink
+    return (x1 - x0) * (up + down) < TURNED * (left + right) * (y1 - y0)
+
+
 def verify_words(browser, metrics, source, words, strong=0.45, weak=0.15):
     """Drop OCR words whose drawn glyphs do not match the design's glyphs.
 
     A word stays when its synthesis correlation is strong, or moderate and the
     word is wordlike. Icons misread as short letter clusters fail both tests.
+    A word that is turned stays in the picture too, however well it was read.
     """
     groups = [([w], w.ink, w.background, w.color) for w in words]
     _, scores = score(browser, metrics, source, groups, 700)
@@ -288,8 +306,40 @@ def verify_words(browser, metrics, source, words, strong=0.45, weak=0.15):
             ok = corr >= 0.7                # a lone letter is usually an icon
         elif len(core) == 2 and core.isalpha() and not wordlike(w.text):
             ok = corr >= 0.6                # initials pass; "ol" from an icon does not
-        (kept if ok or trusted(w) else dropped).append(w)
+        (kept if (ok or trusted(w)) and not turned(w, metrics) else dropped).append(w)
     return kept, dropped
+
+
+ANOTHER_SIZE = 1.25     # times the text size of the word before, and
+ANOTHER_PX = 3.5        # px more or less
+
+
+def split_sizes(lines, metrics):
+    """Cuts each line where a number goes on in another text size: "2,300 +3%", "SB ADMIN" with a raised "2".
+
+    A line is fitted at one size, and the small "+3%" was drawn at the size of
+    the number before it. Only words of capitals and digits are compared: they
+    are as high in one typeface as in another, while a "J" or a "y" hangs
+    lower in some. One of the two needs a digit, since a word that shares its
+    ink with a drawing ("EPIC" beside a sword) looks larger than it is.
+    """
+    out = []
+    for line in lines:
+        parts, last = [[]], None
+        for w, m in zip(line.words, metrics.get([(w.text, 400) for w in line.words])):
+            if TALL.fullmatch(w.text):
+                size = (w.ink[3] - w.ink[1] + INK_BIAS) / ((m[2] + m[3]) / 100)
+                number = any(c.isdigit() for c in w.text)
+                if last and (number or last[1]) and max(size, last[0]) >= ANOTHER_SIZE * min(size, last[0]) \
+                        and abs(size - last[0]) >= ANOTHER_PX:
+                    parts.append([])
+                last = size, number
+            parts[-1].append(w)
+        for words in parts:
+            boxes = np.array([w.ink for w in words])
+            ink = (*boxes[:, :2].min(axis=0).tolist(), *boxes[:, 2:].max(axis=0).tolist())
+            out.append(replace(line, words=words, ink=ink, runs=ocr.coloured(words)) if len(parts) > 1 else line)
+    return out
 
 
 def fit_lines(browser, metrics, source, lines, plate, narrow=None):

@@ -1350,6 +1350,24 @@ class TextTests(unittest.TestCase):
         self.assertAlmostEqual(fit["size"], 20.0, delta=0.5)
         self.assertAlmostEqual(fit["baseline"], 16 + 0.7 * 20, delta=0.5)
 
+    def test_a_number_in_another_size_gets_its_own_line(self):
+        def lines(*words):
+            words = [ocr.Word(text, 99, ink, "t", ink=ink, color=(0, 0, 0)) for text, ink in words]
+            line = ocr.Line(words, (words[0].ink[0], 0, words[-1].ink[2], 40), [(" ".join(w.text for w in words), (0, 0, 0))])
+            return [" ".join(w.text for w in part.words) for part in textfit.split_sizes([line], self.Metrics())]
+        big, small = (10, 10, 60, 28), (70, 16, 100, 28)
+        self.assertEqual(lines(("2,300", big), ("+3%", small)), ["2,300", "+3%"])
+        self.assertEqual(lines(("ADMIN", big), ("2", (70, 8, 76, 18))), ["ADMIN", "2"])
+        self.assertEqual(lines(("2,300", big), ("400", (70, 10, 100, 27))), ["2,300 400"])      # one size, a pixel off
+        self.assertEqual(lines(("EPIC", big), ("FURY", (70, 16, 100, 28))), ["EPIC FURY"])      # no number
+        self.assertEqual(lines(("2,300", big), ("apples", small)), ["2,300 apples"])            # as low as its letters
+        self.assertEqual(lines(("7", (10, 10, 15, 18)), ("8", (20, 10, 25, 16))), ["7 8"])      # too small to tell
+
+    def test_a_word_that_runs_up_the_picture_is_turned(self):
+        for text, ink, turned in (("NEW", (423, 798, 443, 833), True), ("NEW", (423, 798, 473, 815), False),
+                                  ("111", (10, 10, 24, 30), False), ("IT", (10, 10, 14, 40), False), ("new", (10, 10, 20, 40), False)):
+            self.assertEqual(textfit.turned(ocr.Word(text, 99, ink, "t", ink=ink), self.Metrics()), turned, text)
+
     @staticmethod
     def bars(centres, width, w=200, h=24):
         """Anti-aliased vertical strokes covering [c - width/2, c + width/2)."""
@@ -2199,6 +2217,35 @@ class RuleTests(unittest.TestCase):
         rule = rules.find(word, source)
         self.assertEqual(rule and rule.kind, "s")
 
+    def test_one_struck_digit_has_its_line(self):
+        """The line goes on past the digit on both sides; no stroke of its own does."""
+        for size in (13, 16, 20):
+            source, [word] = self.drawn([(30, "7", None)], size=size)
+            self.assertIsNone(rules.find(word, source))
+            source = source.copy()
+            x0, y0, x1, y1 = word.ink
+            row = (y0 + y1) // 2
+            source[row, x0 - 1:x1 + 1] = (30, 60, 200)
+            struck = ocr.Word("7", 95, (x0 - 1, y0, x1 + 1, y1), "test", snapped=True)
+            ocr.measure(struck, source)
+            rule = rules.find(struck, source)
+            self.assertEqual(rule and (rule.kind, rule.top, rule.bottom), ("s", row, row + 1), size)
+        for digit in "0123456789":
+            for size in (11, 13, 16, 20, 28):
+                source, [word] = self.drawn([(30, digit, None)], size=size)
+                self.assertIsNone(rules.find(word, source), (digit, size))
+
+    def test_a_strike_may_cover_the_ends_of_a_short_price_in_part(self):
+        source, [word] = self.drawn([(30, "12", None)])
+        source = source.copy()
+        x0, y0, x1, y1 = word.ink
+        source[33, x0 - 1:x1 + 1] = (30, 60, 200)
+        source[33, [x0 - 1, x1]] = (165, 177, 233)
+        word = ocr.Word("12", 95, (x0 - 1, y0, x1 + 1, y1), "test", snapped=True)
+        ocr.measure(word, source)
+        rule = rules.find(word, source)
+        self.assertEqual(rule and rule.kind, "s")
+
     def test_a_hatched_strip_under_a_word_is_no_line(self):
         source, [word] = self.drawn([(30, "Sale!", None)], size=41)
         source = source.copy()
@@ -2981,6 +3028,16 @@ class RebuildTests(unittest.TestCase):
             text = emit.Text(runs=[(shown, (0, 0, 0))], x=20.0, baseline=40.0, weight=400, size=float(size), ascent=20.0)
             own = typeface.rebuild(browser, "", ink, np.full_like(ink, 255), texts=[text])[1]["own_letters"]
             self.assertEqual(any(c.isdigit() for c in "".join(own.values())), digits, (size, own))
+
+    def test_a_small_line_does_not_borrow_digits_of_another_look(self):
+        face = typeface.Face(400)
+        usual = {c: typeface.stock_contours(face, c) for c in "0123456789"}
+        wide = {c: [(p - p.mean(axis=0)) * (1.5, 1) + p.mean(axis=0) for p in contours] for c, contours in usual.items()}
+        browser, ink = self.line_of_text("Only 234 bottles", "Only 234 bottles", 13)
+        maps = {(0, 0, 0): typeface.alpha_map(np.float32(ink), np.full_like(ink, 255, np.float32), (0, 0, 0))}
+        for shared, plain in ((wide, True), (usual, False)):
+            own = typeface.own_letters(typeface.positions(browser), maps, face, shared, 0.0)[0]
+            self.assertEqual({c for c in own if c.isdigit()}, set("234") if plain else set())
 
 
 def _browser_ready():

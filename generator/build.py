@@ -81,7 +81,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         words, dropped = textfit.verify_words(browser, metrics, source, words)
         if any(w.rule for w in dropped):
             source = rules.without(design, {id(w.rule): w.rule for w in words if w.rule}.values())
-        lines = ocr.group_lines(words)
+        lines = textfit.split_sizes(ocr.group_lines(words), metrics)
         glyphs = ocr.glyph_mask(words, source.shape)
         timings["verify"] = time.time() - t0 - sum(timings.values())
 
