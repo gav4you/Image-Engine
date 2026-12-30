@@ -99,6 +99,19 @@ def px(v):
     return f"{v:.2f}".rstrip("0").rstrip(".") + "px"
 
 
+NARROW = (1.0, 0.75, 0.65, 0.55)   # widths of the page's faces against IESans
+
+
+def face_weight(weight, narrow, typeface=0):
+    """The font-weight that names a face: 700 is IESans Bold, 702 the same at NARROW[2] of its width.
+
+    712 is the same again with the lettering of the page's second typeface
+    (typeface.tell_apart). CSS allows any whole weight and Chrome takes an
+    exact match first, so such a face needs no family of its own.
+    """
+    return weight + 10 * typeface + narrow
+
+
 def font_faces(weights, fonts=None):
     """@font-face rules for the IESans weights; `fonts` replaces some with rebuilt ones.
 
@@ -186,7 +199,7 @@ def word_places(t):
         drawn = t.size * ink / 100 + letter * (n - 1)
         left = centre - drawn / 2
         if right is not None:
-            left = max(left, right + WORD_GAP * t.size)
+            left = max(left, right + WORD_GAP * NARROW[t.weight % 10] * t.size)
         right = left + drawn
         left += drawn * (1 - scale) / 2 + dx
         out.append((left + over * t.size * scale / 100, letter * scale, t.size * scale, dy))

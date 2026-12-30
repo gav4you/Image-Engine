@@ -20,7 +20,7 @@ import re
 import cv2
 import numpy as np
 
-from emit import Text, font_faces
+from emit import NARROW, Text, face_weight, font_faces
 
 WEIGHTS = (400, 500, 600, 700, 800, 900)
 INK_BIAS = 0.0     # px added to measured ink extents (calibrated in tests)
@@ -62,9 +62,10 @@ DRAW_JS = """async (items) => {
 
 
 def font_page(fonts=None):
-    return (f"<!DOCTYPE html><html><head><meta charset='utf-8'><style>{font_faces(WEIGHTS, fonts)}"
+    weights = sorted({*WEIGHTS, *(fonts or {})})
+    return (f"<!DOCTYPE html><html><head><meta charset='utf-8'><style>{font_faces(weights, fonts)}"
             "</style></head><body style='font-family:IESans'>"
-            + "".join(f"<span style='font-weight:{w}'>Aa</span>" for w in WEIGHTS)
+            + "".join(f"<span style='font-weight:{w}'>Aa</span>" for w in weights)
             + "</body></html>")
 
 
@@ -198,16 +199,17 @@ def composite_error(alpha, source, plate, box, colours, blur=0.0):
 
 
 def score(browser, metrics, source, groups, weight, pad=3, plate=None):
-    """Fit and draw each (words, ink, bg, colour[, colours]) group at one weight.
+    """Fit and draw each (words, ink, bg, colour[, colours]) group at one weight, or one each.
 
     Returns the fits and, per group, (correlation with the design's glyph
     coverage, smoothed composite error over the plate, or None without one).
     """
     h, w = source.shape[:2]
-    pairs = [(" ".join(x.text for x in g[0]), weight) for g in groups]
+    weights = weight if isinstance(weight, list) else [weight] * len(groups)
+    pairs = [(" ".join(x.text for x in g[0]), v) for g, v in zip(groups, weights)]
     ms = metrics.get(pairs)
     fits, jobs, boxes = [], [], []
-    for (words, ink, bg, color, *_), m in zip(groups, ms):
+    for (words, ink, bg, color, *_), m, weight in zip(groups, ms, weights):
         fit = solve(m, words, ink, metrics, weight)
         x0, y0 = max(0, ink[0] - pad), max(0, ink[1] - pad)
         x1, y1 = min(w, ink[2] + pad), min(h, ink[3] + pad)
@@ -282,7 +284,7 @@ def verify_words(browser, metrics, source, words, strong=0.45, weak=0.15):
     return kept, dropped
 
 
-def fit_lines(browser, metrics, source, lines, plate):
+def fit_lines(browser, metrics, source, lines, plate, narrow=None):
     """Choose the weight per line, or per part of one, and return positioned Text elements.
 
     Every weight is fitted analytically, drawn over the text-free plate in the
@@ -291,8 +293,10 @@ def fit_lines(browser, metrics, source, lines, plate):
     WEIGHT_TOLERANCE of it is preferred: IESans grows wider with weight, so a
     heavier near-tie needs tighter spacing to fit the same width and its
     letters start to touch. A line such as "Assignment: Reflection" may have two
-    weights (split_weights).
+    weights (split_weights). `narrow` holds, per line, which of emit.NARROW's
+    widths its face has (narrow_lines).
     """
+    narrow = narrow or [0] * len(lines)
     groups = []
     for line in lines:
         bg = tuple(np.median([w.background for w in line.words], axis=0))
@@ -300,12 +304,14 @@ def fit_lines(browser, metrics, source, lines, plate):
                     key=lambda c: np.abs(np.array(c) - np.array(bg)).max())
         colours = list({tuple(c) for _, c in line.runs} | {tuple(color)})
         groups.append((line.words, line.ink, bg, color, colours))
-    results = {w: score(browser, metrics, source, groups, w, plate=plate) for w in WEIGHTS}
+    results = {w: score(browser, metrics, source, groups, [face_weight(w, k) for k in narrow], plate=plate)
+               for w in WEIGHTS}
     errors = [[results[w][1][i][1] for w in WEIGHTS] for i in range(len(lines))]
     singles = [([w], w.ink, g[2], w.color, g[4]) for line, g in zip(lines, groups)
                if len(line.words) > 1 for w in line.words]
-    alone = np.array([[s[1] for s in score(browser, metrics, source, singles, w, plate=plate)[1]]
-                      for w in WEIGHTS]).T
+    each = [k for line, k in zip(lines, narrow) if len(line.words) > 1 for _ in line.words]
+    alone = np.array([[s[1] for s in score(browser, metrics, source, singles, [face_weight(w, k) for k in each],
+                                           plate=plate)[1]] for w in WEIGHTS]).T
     texts, at = [], 0
     for i, line in enumerate(lines):
         best = lightest(errors[i])
@@ -317,7 +323,8 @@ def fit_lines(browser, metrics, source, lines, plate):
             if weights:
                 best = max(weights, key=lambda w: sum(len(x.text) for x, v in zip(line.words, weights) if v == w))
         fit = results[best][0][i]
-        weights = weights or [best] * len(line.words)
+        best = face_weight(best, narrow[i])
+        weights = [face_weight(w, narrow[i]) for w in weights] if weights else [best] * len(line.words)
         texts.append(Text(runs=list(line.runs), x=fit["x"], baseline=fit["baseline"],
                           weight=best, size=fit["size"], letter=fit["letter"],
                           word=fit["word"], ascent=fit["ascent"], box=line.ink,
@@ -328,6 +335,26 @@ def fit_lines(browser, metrics, source, lines, plate):
         if top.size >= 1.6 * float(np.median([t.size for t in texts])):
             top.tag = "h1"
     return texts
+
+
+NARROW_FROM = 0.8       # a line narrower than this share of IESans's width gets a narrow face
+
+
+def narrow_lines(texts, metrics):
+    """Per line, the index in emit.NARROW of the width that its letters have.
+
+    Closer letters can't stand in for a narrow typeface: they overlap, and the
+    lettering traced from them mixes two typefaces and turns a "6" into a "5".
+    """
+    out = []
+    for t in texts:
+        rows = [(w.ink[2] - w.ink[0], (m[0] + m[1]) * t.size / 100)
+                for w, m in zip(t.words, metrics.get([(w.text, v) for w, v in zip(t.words, t.weights)]))
+                if len(w.text) > 1]
+        ratio = sum(r[0] for r in rows) / max(sum(r[1] for r in rows), 1e-6) if rows else 1.0
+        out.append(0 if ratio >= NARROW_FROM
+                   else 1 + int(np.argmin([abs(ratio - v) for v in NARROW[1:]])))
+    return out
 
 
 def lightest(errors):

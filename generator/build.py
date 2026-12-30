@@ -116,31 +116,37 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
 
         browser.load(textfit.font_page())
         texts = textfit.fit_lines(browser, metrics, source, lines, plate=plate)
-        widths = typeface.learn_widths(texts, metrics) if rebuild_fonts else {}
-        fitted = typeface.fitted_fonts(textfit.WEIGHTS, widths)
+        widths, narrow, fitted = {}, [0] * len(texts), {}
+        if rebuild_fonts:
+            narrow = textfit.narrow_lines(texts, metrics)
+            widths = typeface.learn_widths([t for t, k in zip(texts, narrow) if not k], metrics)
+            fitted = typeface.fitted_fonts(textfit.WEIGHTS, widths, narrow)
         if fitted:
             browser.fresh()
             browser.load(textfit.font_page(fitted))
             metrics = textfit.Metrics(browser)
-            texts = textfit.fit_lines(browser, metrics, source, lines, plate=plate)
+            texts = textfit.fit_lines(browser, metrics, source, lines, plate=plate, narrow=narrow)
         page_title = title or Path(path).stem
         if holdout:
             page_title = f"{page_title} (engine test artifact)"
 
         def make(ts):
             return emit.document(bg_css, roots, rasters, ts, title=page_title,
-                                 weights=textfit.WEIGHTS, fonts=fitted)
+                                 weights=sorted({*textfit.WEIGHTS, *fitted}), fonts=fitted)
 
         texts, history = textfit.refine(browser, make, source, texts, metrics)
         timings["text"] = time.time() - t0 - sum(timings.values())
         texts, nudge_history, nudged = textfit.nudge_words(browser, make, source, texts)
         timings["words"] = time.time() - t0 - sum(timings.values())
 
-        weights = emit.used_weights(texts)
         fonts, lettering = {}, {}
         if rebuild_fonts:
+            fitted, typefaces = typeface.tell_apart(browser, make(texts), source, plate, texts, fitted)
             fonts, lettering = typeface.rebuild(browser, make(texts), source, plate, fitted)
+            lettering["narrow_lines"] = sum(map(bool, narrow))
+            lettering["more_typefaces"] = typefaces
             lettering["widths"] = {c: round(v, 3) for c, v in widths.items()}
+        weights = emit.used_weights(texts)
         timings["typeface"] = time.time() - t0 - sum(timings.values())
         html = emit.document(bg_css, roots, rasters, texts, title=page_title, weights=weights,
                              fonts={**fitted, **fonts})

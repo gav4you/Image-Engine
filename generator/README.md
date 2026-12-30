@@ -147,7 +147,12 @@ drawing it in the same headless Chrome that scores the page.
    transforms), and ±3% size about the word's centre, keeping its baseline.
    A move is kept only if the word's own window improves once all moves are
    drawn together. Two rounds run.
-7. **Rebuild the lettering** (`typeface.py`). An image model drew the
+7. **Tell the typefaces apart, then rebuild the lettering** (`typeface.py`).
+   A page can set its menu, headings and text in different typefaces at one
+   weight. Lines that draw their shared letters differently are put in
+   groups, and each group gets a face of its own. The faces are numbered
+   within the CSS weights: 412 is weight 400, the second typeface, at the
+   third of the narrower widths. An image model drew the
    pictures' text: Lato-like, but not any real font. Each letter it drew is
    a sample of the typeface it had in mind. The page's characters are read
    back from the browser with their pen positions, baselines, sizes and
@@ -155,11 +160,14 @@ drawing it in the same headless Chrome that scores the page.
    plate) is averaged per character and weight on a grid in font units.
    Each sample is first registered to the running average (1/8px steps
    across, 1/4px down), and samples that still disagree by 2.5 times the
-   median are dropped. Each average is traced at half coverage. The IESans
+   median are dropped. The blur that the pixels add is partly undone, so the
+   thin bar of a serif "e" is not lost. Each average is traced at half
+   coverage; one that fails the checks below is tried again unsharpened, and
+   against an IESans glyph up to a fifth smaller or larger. The IESans
    glyph is first laid on the average where it overlaps best, up to 0.14em
    away: a letter drawn once keeps the picture's offset from the page's
    pen. Only parts lying at least a quarter on that glyph are kept, because
-   ink beside it belongs to a neighbour, and specks under 5% of the largest
+   ink beside it belongs to a neighbour, and specks under 8% of the largest
    part go too. The traced outline replaces the IESans one. The learned advance
    widths, kerning and all other glyphs stay, so the layout does not move, and the
    text stays live DOM text. Large characters (12px or more) count even
@@ -167,11 +175,14 @@ drawing it in the same headless Chrome that scores the page.
 
    A rebuilt glyph must still be its character. It is rejected, and the
    character keeps IESans, when it overlaps the IESans glyph by less than
-   0.4 (intersection over union), has a different number of parts, has
-   less than half or more than twice its area, fits best more than 1.5px
-   above or below its baseline, or comes from two or three samples that
-   disagree (median registered error above 0.02). The checks
-   turn down 4–8% of the characters on a page. Without them, in Teacher's
+   0.35 (intersection over union), has a different number of parts or too
+   few holes, has less than 0.35 of or more than twice its area, lies more
+   than 1.5px (4% of the size in large text) above or below its baseline, or
+   if a digit's holes and shape fit another digit better. Where two or three
+   samples disagree (median registered error above 0.02), the first that is
+   sound is used alone. A hanging "J" can put a whole line's baseline too
+   low, so the baseline is judged against the face's other letters. Without
+   the checks, in Teacher's
    "24" the picture's letters sit closer together than the page's, so the
    "2" was averaged from the picture's "4" and the "4" from the chevron
    beside it, and "Grading" read "Cırading" because the "G" took in the
@@ -267,17 +278,17 @@ byte-identical to the ones built here.
 
 ## Results
 
-The generated rows are a local run on 2026-12-29 with Chrome 159.0.8154.112,
+The generated rows are a local run on 2026-12-30 with Chrome 159.0.8154.112,
 Playwright 1.55.0, Tesseract 5.3.4 and Python 3.13, viewport 1536×864 at 1×,
 read with text-reader. The prototype rows are local too. The
 references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 
 | Page | Kind | MAE | Raster coverage | Text recall | Matched text area | Text offset | Text colour ΔE00 | DOM text chars |
 |---|---|---|---|---|---|---|---|---|
-| Student `21320(7).webp` | generated | **4.039** | 28.9% | **92.3%** | 96.3% | **0.66 px** | **2.08** | 969 |
-| Teacher `21325(7).webp` | generated | **4.653** | 31.0% | **95.9%** | 94.3% | **0.42 px** | **2.07** | 1213 |
-| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.582** | 31.9% | **96.5%** | 96.0% | **0.42 px** | **1.79** | 896 |
-| Staff `21327(1).webp` | engine test artifact (holdout) | **4.633** | 30.1% | **91.4%** | 95.1% | **1.10 px** | **1.99** | 1330 |
+| Student `21320(7).webp` | generated | **3.961** | 28.9% | **91.8%** | 96.1% | **0.47 px** | **2.15** | 969 |
+| Teacher `21325(7).webp` | generated | **4.489** | 31.1% | **95.9%** | 98.2% | **0.64 px** | **2.20** | 1213 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.534** | 31.9% | **96.5%** | 95.6% | **0.38 px** | **1.85** | 896 |
+| Staff `21327(1).webp` | engine test artifact (holdout) | **4.420** | 35.4% | **94.8%** | 95.9% | **0.46 px** | **2.14** | 1330 |
 | Student v25 | hand-made prototype | 19.535 | 7.3% | 48.0% | 93.7% | 14.12 px | 4.60 | 1081 |
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.1% | 94.4% | 13.44 px | 5.10 | 1284 |
 
@@ -324,7 +335,7 @@ such differences.
 
 The `visual/` optimiser's best CSS refinements of the prototypes score
 15.99 (Student) and 20.14 (Teacher). On the two roles with prototypes, the
-generated pages have 4.8 and 5.6 times lower MAE than the prototypes and
+generated pages have 4.9 and 5.8 times lower MAE than the prototypes and
 1.9 and 3.0 times their text recall. The holdouts score in the same range
 as Student and Teacher. Up to the weight step described below, the method
 was tuned on those two pages only; see the next section for what was
@@ -334,7 +345,7 @@ The cost is raster coverage. About 31% of each generated frame is image,
 against 7% and 23% for the prototypes. The hero photograph alone is about
 25% of the frame. The rest is course thumbnails, avatars and icons.
 
-With text-reader a page takes 55–65 s here with another job running beside
+With text-reader a page takes 59–74 s here with another job running beside
 it, of which the reading is 22–36 s. The parts below were timed with
 Tesseract, at 31–39 s a page here and 47–60 s on CI: OCR 2–3 s, segmentation 2.5–3 s, images 0.5 s,
 text fitting 9–10 s, word moves 5–6 s, rebuilding the lettering 8–11 s and
@@ -366,7 +377,8 @@ not read, or were read and then dropped.
 | Rebuilt glyphs off their baseline rejected | **4.314** / 92.3% | **4.884** / 96.3% | **3.646** / 96.5% | **5.097** / 91.4% |
 | text-reader instead of Tesseract | 4.199 | 4.809 | 3.750 | 4.878 |
 | Learned character widths | 4.069 | 4.649 | 3.620 | 4.858 |
-| Tighter ink boxes over photos, two weights in a line | **4.039** / 92.3% | **4.653** / 95.9% | **3.582** / 96.5% | **4.633** / 91.4% |
+| Tighter ink boxes over photos, two weights in a line | 4.039 / 92.3% | 4.653 / 95.9% | 3.582 / 96.5% | 4.633 / 91.4% |
+| Narrow faces, typefaces told apart, sharper tracing, new glyph checks | **3.961** / 91.8% | **4.489** / 95.9% | **3.534** / 96.5% | **4.420** / 94.8% |
 
 Each cell is MAE / text recall. The start row's recall is rescored with the
 in-line "&" counted, which changes it by up to 0.3 points from the table at
@@ -570,13 +582,33 @@ compared with the design's: 829 were right with Tesseract, 947 with PP-OCRv6
 and all 951 with text-reader. `evaluate.py`'s MAE hardly shows this (mean
 1.03, 0.96 and 0.95).
 
-On the four DorShav pages PP-OCRv6 has the lower MAE with the present code:
+On the four DorShav pages PP-OCRv6 had the lower MAE before the last step above:
 3.994, 4.530, 3.562 and 4.615, against 4.039, 4.653, 3.582 and 4.633. text-reader
 is still the default, because it gets the words right: PP-OCRv6's pages
 say "(ε)" for "(3)" and "StudentsModule", and leave "⌘K", "AM" and "+9%" in the
 picture. That costs little MAE and changes what the page says.
 text-reader is also slower: 22–36 s a page on two threads, against
 0.5–2.5 s for the other two.
+
+### Pages other than DorShav
+
+Measured 2026-12-30 with the checks of #7, which look at every word of the
+built page: it must be live text with the right letters, in its place and
+drawn like the design's. "Before" is the generator without this change,
+read with PP-OCRv6, its better reader on these pages.
+
+| Pages | Words right before | Words right now |
+|---|---|---|
+| 29 practice pages from open-source templates | 1671 of 1945 (85.9%) | **1812 of 1945 (93.2%)** |
+| 7 bourbon-shop pages with serif lettering | 754 of 1137 (66.3%) | **960 of 1137 (84.4%)** |
+
+On the 29 pages the misread words fell from 26 to 2, words left in the
+picture from 74 to 32, and badly drawn ones from 127 to 56. Two pages have
+one right word fewer than before. The two digits still marked are right:
+one is a false alarm, and a stray bar crosses the other. On the 7 pages
+badly drawn words fell from 343 to about 140, still the largest fault.
+These pages were used to find and tune the fixes, so they don't show how
+the generator does on designs it has never seen.
 
 ### PP-OCRv6 as the build's reader
 
@@ -656,9 +688,23 @@ Faults of lettering:
 - **Neighbouring labels can get different weights.** Each piece of text is
   weighed on its own, so in Staff's "Staff Operations • Support • Coordinate
   • Deliver" the third is bolder than the others.
+- **Serif lettering is the weakest.** On the bourbon-shop pages about one word
+  in eight is drawn badly: thick and thin letters in one word, letters a
+  little off their line, small capitals on a label. One line lost a comma
+  between two words.
+- **A line in a typeface of its own can keep another's letters.** One short
+  line that differs only a little is not split off, because unevenly set
+  letters look just as different. Splitting it cost Teacher's "Grading" its
+  "i".
+- **Hebrew is not read.** A Hebrew name on a bourbon-shop page came out as
+  "77".
 
 Faults of shape:
 
+- **Staff's page background is not found**, which raises its raster coverage
+  from 30.1% to 35.4%. A faint difference in the plate makes the box finder
+  take the dark header for the page colour, and the light gaps between the
+  cards become images. #9 fixes this in `segment.py`.
 - **A white stripe crosses Student's header.** The sidebar's box ends at
   x=248 and the header's starts at x=254, so the page colour shows between.
 - **Buttons are cut in two.** Teacher's Home button and profile card, and

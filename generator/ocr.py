@@ -43,6 +43,7 @@ class Word:
     mask: object = None   # glyph pixels (dist >= 12) inside the padded box
     mask_at: tuple = None # (x, y) of the mask's top-left corner
     snapped: bool = False # the box is already tight around the glyphs
+    light: bool = None    # whether its ink is lighter than the background, where known
     match: float = None   # synthesis correlation from textfit.verify_words
 
 
@@ -104,6 +105,19 @@ def plausible(word):
     return bool(re.search(r"[A-Za-z]{2,}|\d", t))
 
 
+def ink_distance(crop, bg, light=None):
+    """Colour distance from the background, zero for what `light` (or dark) ink can't be.
+
+    A colour about as light as the background is kept either way.
+    """
+    diff = crop - np.asarray(bg, np.float32)
+    dist = np.abs(diff).max(axis=2)
+    if light is None:
+        return dist
+    brighter = diff.sum(axis=2)
+    return np.where((-brighter if light else brighter) > dist, 0, dist)
+
+
 def measure(word, source):
     """Glyph mask, tight ink box, ink and background colour from pixels.
 
@@ -121,7 +135,7 @@ def measure(word, source):
         return None
     ring = np.concatenate([crop[0], crop[-1], crop[:, 0], crop[:, -1]])
     bg = np.median(ring, axis=0)
-    dist = np.abs(crop - bg).max(axis=2)
+    dist = ink_distance(crop, bg, word.light)
     peak = dist.max()
     if peak < 30:
         return None
@@ -135,7 +149,7 @@ def measure(word, source):
     word.color = tuple(int(round(v)) for v in crop[strong].mean(axis=0))
     word.background = tuple(int(round(v)) for v in bg)
     word.contrast = float(peak)
-    word.mask, word.mask_at = glyph_pixels(source, word.box, bg, pad)
+    word.mask, word.mask_at = glyph_pixels(source, word.box, bg, pad, light=word.light)
     full = np.zeros((h, w), bool)
     mx, my = word.mask_at
     mh, mw = word.mask.shape
@@ -147,7 +161,7 @@ GLYPH_LEVEL = 12   # colour distance from the background that counts as glyph
 GLYPH_REACH = 3    # px past the padded box within which a word's glyphs are followed
 
 
-def glyph_pixels(source, box, bg, pad=2, reach=GLYPH_REACH):
+def glyph_pixels(source, box, bg, pad=2, reach=GLYPH_REACH, light=None):
     """The glyph pixels a word's box holds, whole: (mask, top-left corner).
 
     OCR boxes cut glyphs short. A comma's tail or a descender's tip outside
@@ -159,14 +173,14 @@ def glyph_pixels(source, box, bg, pad=2, reach=GLYPH_REACH):
     whole when it is not, such as a period the reader did not read, which
     then stays in the plate. Ink that runs out of that window belongs to
     something larger, such as a border, and keeps only its part within
-    `pad` of the box.
+    `pad` of the box. `light` is as in `ink_distance`.
     """
     h, w = source.shape[:2]
     x0, y0, x1, y1 = box
     m = pad + reach
     E0, F0, E1, F1 = max(0, x0 - m), max(0, y0 - m), min(w, x1 + m), min(h, y1 + m)
     crop = source[F0:F1, E0:E1].astype(np.int16)
-    dist = np.abs(crop - np.asarray(bg, np.int16)).max(axis=2)
+    dist = ink_distance(crop, bg, light)
     ink = dist >= GLYPH_LEVEL
     n, labels = cv2.connectedComponents(ink.astype(np.uint8), connectivity=8)
     rim = np.zeros(n, bool)
@@ -419,7 +433,7 @@ def split_line(text, chars):
     return words, separators
 
 
-def snap(source, box, others=(), reach=0.0, level=0.3):
+def snap(source, box, others=(), reach=0.0, level=0.3, light=None):
     """Tight ink box of the glyphs a reader placed in a loose line-height box.
 
     The background comes from the border of the reader's own box, not from a
@@ -433,7 +447,8 @@ def snap(source, box, others=(), reach=0.0, level=0.3):
     its box: PP-OCR boxes sit up to about half a character off the ink, so a
     first or last letter can fall just outside, while an icon beside the word
     lies farther out and a separator is nearer its own box. `level` is the
-    share of the strongest contrast from which a pixel counts as ink.
+    share of the strongest contrast from which a pixel counts as ink. With
+    `light` given, only what is lighter (or darker) than the background is ink.
     """
     H, W = source.shape[:2]
     x0, y0, x1, y1 = box
@@ -448,8 +463,9 @@ def snap(source, box, others=(), reach=0.0, level=0.3):
         return None
     inner = source[by0:by1, bx0:bx1].astype(np.int16)
     ring = np.concatenate([inner[0], inner[-1], inner[:, 0], inner[:, -1]])
-    dist = np.abs(source[Y0:Y1, X0:X1].astype(np.int16) - np.median(ring, axis=0)).max(axis=2)
-    peak = dist[by0 - Y0:by1 - Y0, bx0 - X0:bx1 - X0].max()
+    dist = ink_distance(source[Y0:Y1, X0:X1].astype(np.int16), np.median(ring, axis=0), light)
+    part = (slice(by0 - Y0, by1 - Y0), slice(bx0 - X0, bx1 - X0))
+    peak = dist[part].max()
     if peak < 30:
         return None
     mask = (dist >= max(20, level * peak)).astype(np.uint8)
@@ -552,41 +568,77 @@ def split_word(text, box):
     return parts, [place(*m.span()) for m in re.finditer(cut, text)]
 
 
-def snap_word(source, box, others, letters):
-    """The tight ink box of a word that text-reader placed at `box`.
+def cut(source, box):
+    """The pixels of a box, at least one, as numbers that can be subtracted."""
+    h, w = source.shape[:2]
+    x0, y0 = min(max(0, int(round(box[0]))), w - 1), min(max(0, int(round(box[1]))), h - 1)
+    return source[y0:max(int(round(box[3])), y0 + 1), x0:max(int(round(box[2])), x0 + 1)].astype(np.int16)
+
+
+def border(source, box):
+    """The pixels on the border of a box."""
+    crop = cut(source, box)
+    return np.concatenate([crop[0], crop[-1], crop[:, 0], crop[:, -1]])
+
+
+def mostly_light(source, box):
+    """Whether most of the strong contrast in a box is lighter than the median of its border."""
+    diff = cut(source, box) - np.median(border(source, box), axis=0)
+    dist = np.abs(diff).max(axis=2)
+    return bool((diff.sum(axis=2) > 0)[dist >= 0.5 * dist.max()].mean() > 0.5)
+
+
+def snap_word(source, box, others, letters, light=None):
+    """The tight ink box of a word that text-reader placed at `box`, and whether its ink is light.
 
     Its boxes end at the middle of the outer letters, so they are a little
     narrower than the ink; a lone digit's is only 3 px wide. They are widened
     first, or the digit itself would count as background. Over a photograph
     the usual ink level can take in sky or stone that runs out of the search
     region, and the letters are lost with it, so stricter levels are tried
-    until the ink is as wide as the reader's box. If it stays under 60% of
-    that, the widened box stands, without the empty rows above and below the letters.
+    too. Something dark can also cross white letters, or the reverse, so ink
+    is only what is lighter, or only what is darker, than the background:
+    first what `light` says, or most of the box's strong contrast, then the
+    other. If the ink stays under 60% of the width of the reader's box, the
+    widened box stands, without the empty rows above and below the letters.
     """
     h = box[3] - box[1]
+    width = lambda b: b[2] - b[0]  # noqa: E731
 
     def widen(b):
         side = TR_SIDE * (b[3] - b[1])
         return (b[0] - side, b[1], b[2] + side, b[3])
 
     wide, others = widen(box), [widen(b) for b in others]
-    best = None
-    for level in (0.3, 0.5, 0.7):
-        tight = snap(source, wide, others, TR_SIDE * h, level)
-        if tight and (best is None or tight[2] - tight[0] > best[2] - best[0]):
-            best = tight
-        if best and best[2] - best[0] >= 0.9 * (box[2] - box[0]):
-            return best
-    if letters < 2 or best and best[2] - best[0] >= 0.6 * (box[2] - box[0]):
-        return best
-    return tuple(int(round(v)) for v in (wide[0], box[1] + 0.15 * h, wide[2], box[3] - 0.15 * h))
+    first = mostly_light(source, wide) if light is None else light
+    rim = border(source, wide)
+    photo = np.median(np.abs(rim - np.median(rim, axis=0)).max(axis=1)) > 3
+    best, lit = None, first
+    for light in (first, not first):
+        tight = None
+        for level in (0.3, 0.5, 0.7):
+            strict = snap(source, wide, others, TR_SIDE * h, level, light)
+            # On a photo, a stricter level finds a wider box where the last one
+            # lost a letter, and a much lower one where it took in texture.
+            if strict and (tight is None
+                           or (photo or width(tight) < 0.9 * width(box)) and width(strict) > width(tight) + 3
+                           or photo and width(strict) >= 0.94 * width(tight)
+                           and strict[3] - strict[1] <= 0.85 * (tight[3] - tight[1])):
+                tight = strict
+        if tight and (best is None or width(tight) > width(best)):
+            best, lit = tight, light
+        if best and width(best) >= 0.9 * width(box):
+            return best, lit
+    if letters < 2 or best and width(best) >= 0.6 * width(box):
+        return best, lit
+    return tuple(int(round(v)) for v in (wide[0], box[1] + 0.15 * h, wide[2], box[3] - 0.15 * h)), None
 
 
 TR_SIDE = 0.18   # of the box's height: how far a word's ink may lie outside its text-reader box
 
 
 def tr_words(source):
-    """[(word, score, reader box, snapped box or None)] for every text-reader word."""
+    """[(word, score, reader box, snapped box or None, light ink or None)] for every text-reader word."""
     words, separators = [], []
     for w in tr_engine().read(source):
         parts, marks = split_word(w.text, w.box)
@@ -597,11 +649,17 @@ def tr_words(source):
         return min(a[3], b[3]) - max(a[1], b[1]) >= 0.5 * min(a[3] - a[1], b[3] - b[1])
 
     boxes = [b for _, _, b in words] + separators
+    lit = [mostly_light(source, b) for _, _, b in words]
     out = []
     for i, (text, score, box) in enumerate(words):
         others = [b for j, b in enumerate(boxes) if j != i and beside(box, b)]
         letters = sum(c.isalnum() for c in text)
-        out.append((text, score, box, snap_word(source, box, others, letters)))
+        # Words that stand together are all light or all dark.
+        gap = 3 * (box[3] - box[1])
+        near = [lit[j] for j, (_, _, b) in enumerate(words)
+                if beside(box, b) and b[0] - box[2] <= gap and box[0] - b[2] <= gap]
+        light = lit[i] if 2 * sum(near) == len(near) else 2 * sum(near) > len(near)
+        out.append((text, score, box, *snap_word(source, box, others, letters, light)))
     return out
 
 
@@ -612,8 +670,8 @@ def read_tr(source):
     long is an icon ("v", "D9"). It reads no icon as "&", "+" or "/", so these
     count beside a single word too, as in "& Events" on a line of its own.
     """
-    found = [Word(text, 100.0 * score, tight, "textreader", snapped=True)
-             for text, score, _, tight in tr_words(source) if tight is not None]
+    found = [Word(text, 100.0 * score, tight, "textreader", snapped=True, light=light)
+             for text, score, _, tight, light in tr_words(source) if tight is not None]
     kept = keep_best([w for w in found if len(w.text) > 2 or w.conf >= 75])
     symbols = [w for w in found if w.text in SYMBOL_WORDS | {"/"} and w.conf >= 90]
     return kept + [w for w in symbols if between_words(w, kept, sides=1)]
