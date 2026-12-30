@@ -262,7 +262,7 @@ def trusted(word):
     # `ocr.signs` lets these through only beside a number or between words.
     if word.text == "©" or ocr.SIGN.fullmatch(word.text) and word.text not in ocr.DASHES:
         return True
-    return len(word.text.lstrip("+-−–±")) >= 2
+    return len(word.text.lstrip("+±" + "".join(ocr.DASHES))) >= 2
 
 
 def verify_words(browser, metrics, source, words, strong=0.45, weak=0.15):

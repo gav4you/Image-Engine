@@ -81,8 +81,10 @@ drawing it in the same headless Chrome that scores the page.
    `again.py` finds such places from the picture's flat colours, cuts each
    out and gives it to the three recognisers that text-reader consists of,
    twice each. A number counts when five of the six readings agree, three of
-   them are at least 95% sure and no other is over 60% sure. Nothing may
-   lie in the badge that the reading leaves out, such as a point. A stray word of
+   them are at least 95% sure and no other is over 60% sure. Each
+   character must be one piece of ink, and the digits as high as each other,
+   on one line and shaped like digits, so that "3.14" is not read as "14",
+   "2⁵" as "25" or the initials "OO" as "00". A stray word of
    four letters or more on a flat ground is read the same way. The same six
    readings turn a short number down that text-reader took from an arrow, a
    ring of people or Hebrew letters. With `--reader tesseract`, Tesseract runs on

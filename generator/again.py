@@ -161,6 +161,34 @@ def readings(engine, inks):
     return out
 
 
+def one_piece_each(text, pixels, ground):
+    """Whether the ink is as many pieces as the text has characters, and its digits look like digits in a row.
+
+    The recognisers read "3.14", "1,2" and "2⁵" as whole numbers now and then,
+    and a sign, a point or a stroke through the number melts into it in tight
+    type. A piece too many, too wide, too low or too small gives them away.
+    """
+    far = np.abs(pixels.astype(np.int16) - ground).max(axis=2)
+    for level in (24, 0.35 * far.max(), 0.5 * far.max()):       # soft edges join digits that stand close
+        n, _, stats, _ = cv2.connectedComponentsWithStats((far > level).astype(np.uint8), connectivity=8)
+        if n - 1 >= len(text):
+            break
+    if n - 1 != len(text):
+        return False
+    pieces = sorted(stats[1:].tolist())
+    digits = [(c, *p[:4]) for c, p in zip(text, pieces) if c.isdigit()]
+    high = max(h for *_, h in digits)
+    low = max(y + h for _, _, y, _, h in digits)
+    slack = max(1, 0.1 * high)
+    for c, _, y, w, h in digits:
+        # A ring or an "O" reads as "0" and a bar as "1"; in type both are taller than wide.
+        widest = {"0": 1 / 1.15, "1": 0.7}.get(c, 0.95)
+        if high - h > slack or low - (y + h) > slack or w > widest * h + (c != "0"):
+            return False
+    # In smaller type a comma melts into the digits beside it: "1,2" was a sure "12".
+    return text != "00" and (len(digits) == 1 or high >= 8)
+
+
 def agreed(found):
     """(text, confidence, readings) that the readings of one ink agree on, or None."""
     text, votes = Counter(f[0] for f in found).most_common(1)[0]
@@ -212,15 +240,7 @@ def missed_words(source, words, engine):
         text, confidence, same = sure
         x0, y0, x1, y1 = box
         if i < len(badges):
-            # A ring or a dot reads as "0" and a bar as "1"; in type both are taller than wide.
-            if not NUMBER.fullmatch(text) or text == "0" and y1 - y0 < 1.15 * (x1 - x0):
-                continue
-            # A dot, a point or a minus that nobody read: each character is one piece of ink.
-            pieces = (np.abs(pixels.astype(np.int16) - ground).max(axis=2) > 24).astype(np.uint8)
-            if (cv2.connectedComponents(pieces, connectivity=8)[0] - 1 > len(text)
-                    or x1 - x0 > 1.2 * len(text) * (y1 - y0)
-                    # In smaller type a comma melts into the digits beside it: "1,2" was a sure "12".
-                    or y1 - y0 < 8 and len(text.rstrip("+")) > 1):
+            if not NUMBER.fullmatch(text) or not one_piece_each(text, pixels, ground):
                 continue
         else:
             if len(text) < 4 or not text.strip(".,:;!?").isalpha():

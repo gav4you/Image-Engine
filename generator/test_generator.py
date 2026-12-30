@@ -1101,7 +1101,7 @@ class TextTests(unittest.TestCase):
         word = ocr.Word("AM", 99.0, (0, 0, 9, 9), "textreader")
         for sure in (word, *(replace(word, text=t) for t in ("+12%", "-12", "©")), replace(word, text="·", conf=72.0)):
             self.assertTrue(textfit.trusted(sure), sure)
-        for change in (dict(text="Q"), dict(text="-1"), dict(text="−7"), dict(conf=80.0), dict(variant="gray")):
+        for change in (dict(text="Q"), dict(text="-1"), dict(text="−7"), dict(text="—1"), dict(conf=80.0), dict(variant="gray")):
             self.assertFalse(textfit.trusted(replace(word, **change)))
 
     def test_words_of_another_weight_say_so(self):
@@ -1435,6 +1435,18 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(read("11", self.drawn(one, two, (39, 30, 41, 32))), [])
         self.assertEqual(read("1", self.drawn((24, 20, 32, 28), (42, 18, 46, 32))), [])
         self.assertEqual(read("1", self.drawn((26, 20, 44, 28), (42, 18, 46, 32))), [])
+        # Characters that are not digits in a row: "OO", a wide "1", "2⁵", "1," and "-7" in one piece.
+        wide = self.drawn((24, 18, 37, 32), (42, 18, 55, 32))
+        tall = self.drawn((28, 18, 37, 32), (42, 18, 51, 32))
+        self.assertEqual([read(t, wide) for t in ("00", "80", "88", "81")], [[], [], ["88"], []])
+        self.assertEqual([read(t, tall) for t in ("00", "80")], [[], ["80"]])
+        self.assertEqual(read("11", self.drawn(one, (42, 18, 46, 26))), [])
+        self.assertEqual(read("11", self.drawn(one, (42, 18, 46, 35))), [])
+        self.assertEqual(read("7", self.drawn((30, 18, 48, 32))), [])
+        # Two digits whose soft edges meet are still two.
+        soft = self.drawn((28, 18, 37, 32), (42, 18, 51, 32))
+        soft[24:26, 37:42] = (240, 128, 118)
+        self.assertEqual(read("88", soft), ["88"])
         # In tiny print a comma melts into its neighbours.
         tiny = self.drawn((37, 22, 39, 29), (43, 22, 45, 29), fill=(20, 14, 60, 38))
         self.assertEqual(read("11", tiny), [])
