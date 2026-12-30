@@ -846,7 +846,7 @@ where the design has them, lines under and through words, and small capitals.
 
 | Pages | First | Boxes | Letters | Marks | Now |
 |---|---|---|---|---|---|
-| 29 practice pages from open-source templates | 95.6% | 96.3% | 1886 of 1951 (96.7%) | 1920 (98.4%) | **1927 of 1949 (98.9%)** |
+| 29 practice pages from open-source templates | 95.6% | 96.3% | 1886 of 1951 (96.7%) | 1920 (98.4%) | **1929 (98.9%)** |
 | 7 bourbon-shop pages with serif lettering | 96.2% | 96.4% | 1103 of 1137 (97.0%) | 1102 (96.9%) | **1117 (98.2%)** |
 | 4 dashboard designs | 97.1% | 97.2% | 763 of 783 (97.4%) | 773 (98.7%) | **775 (99.0%)** |
 
@@ -864,17 +864,17 @@ still wrong, by what is wrong with them, before the last step and now:
 | Another letter's shape | 0 → 0 | 0 → 0 | 3 → 2 |
 | Wrong colour | 2 → 2 | 0 → 0 | 1 → 1 |
 | *An icon read as text* | 1 → 1 | 0 → 0 | 0 → 0 |
-| *On the page but not in the design* | 9 → 11 | 9 → 8 | 1 → 1 |
+| *On the page but not in the design* | 9 → 9 | 9 → 8 | 1 → 1 |
 
-The last two rows are not part of the word counts above them. Two more "·" on
-gentelella-order_detail count as not in the design, and as two words fewer,
-though they look as before: the score matches such a small dot or doesn't.
-Faults a person can see went from 57 to 51, 58 to 42 and 43 to 41.
+The last two rows are not part of the word counts above them. Faults a person
+can see went from 56 to 48, 58 to 42 and 44 to 42, and the mean error from
+0.570 to 0.549, 1.894 to 1.810 and 2.769 to 2.745.
 
-Four pages lost a word each or got one more fault: "-2%" on
-soft-ui-dashboard-dashboard, whose "2" is too large before and now, the two
-dots, an "n" in "Participants" on Staff, and "FURY" on ef-home, where the
-small "TM" beside it is now read as part of the word by the score.
+Four pages lost a word or got one more fault: "-2%" on
+soft-ui-dashboard-dashboard, whose "2" is too large before and now, a damaged
+place of 191 px on clean-blog-about, an "n" in "Participants" on Staff, and
+"FURY" on ef-home, where the small "TM" beside it is now read as part of the
+word by the score.
 
 The letters of each line lowered the mean error on 38 of the 40 pages. It
 rose on one-page-wonder-index (0.66 to 0.75) and resume-index (0.47 to 0.50),
