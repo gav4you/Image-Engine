@@ -255,26 +255,44 @@ def crowded(words, mask, size):
     return groups
 
 
+def outlined(f):
+    """The share of the outline that can be seen in f, a box with 3 pixels around it."""
+    seen = []
+    for turn in range(4):
+        inside, outside = f[3:5, 3:-3], f[0:2, 3:-3]
+        if (outside < 0).any():                # a box at the edge of the picture has no outline there
+            return 0
+        seen.append(np.abs(inside - outside).max(axis=(0, 2)) >= 2)
+        f = np.rot90(f)
+    return np.concatenate(seen).mean()
+
+
 def edged(frame, changed, box, share=0.6):
     """Can the outline of box be seen, and does the thing that was switched off draw it?
 
     changed is the screenshot's change without it. A round button touches its
-    box in four places only, so there its area decides.
+    box in four places only, so there its area decides. A card in nearly the colour of the
+    page is drawn by its shadow, just outside. The filled part of a progress bar hides
+    part of its track, so less of an outline is enough when all of it can be seen.
     """
     x0, y0, x1, y1 = box
     c = changed[y0:y1, x0:x1] >= 4
     d = min(3, c.shape[0], c.shape[1])
-    sides = [c[:d].any(axis=0), c[-d:].any(axis=0), c[:, :d].any(axis=1), c[:, -d:].any(axis=1)]
-    if np.concatenate(sides).mean() < share:
+    f = np.pad(frame.astype(np.int16), ((3, 3), (3, 3), (0, 0)), constant_values=-1)[y0:y1 + 6, x0:x1 + 6]
+    c3 = np.pad(changed, 3)[y0:y1 + 6, x0:x1 + 6] >= 4
+    c3[3:-3, 3:-3] = c
+    n = 3 + d
+    sides = np.concatenate([c3[:n, 3:-3].any(axis=0), c3[-n:, 3:-3].any(axis=0),
+                            c3[3:-3, :n].any(axis=1), c3[3:-3, -n:].any(axis=1)])
+    if sides.mean() < share and not (sides.mean() >= 0.25 and outlined(f) >= 0.8):
         ellipse = np.zeros(c.shape, np.uint8)
         cv2.ellipse(ellipse, ((c.shape[1] / 2, c.shape[0] / 2), (c.shape[1], c.shape[0]), 0), 1, -1)
         e = ellipse.astype(bool)
         return bool(c[e].mean() >= 0.6 and c[~e].mean() < 0.3) if (~e).any() else False
     # Cells with one colour side by side have edges in the code that nobody sees.
-    f = np.pad(frame.astype(np.int16), ((3, 3), (3, 3), (0, 0)), constant_values=-1)[y0:y1 + 6, x0:x1 + 6]
-    c = np.pad(c, 3)
+    c = c3
     for turn in range(4):                       # the top side, then the others turned to the top
-        inside, outside, drawn = f[3:5, 3:-3], f[0:2, 3:-3], c[3:5, 3:-3].any(axis=0)
+        inside, outside, drawn = f[3:5, 3:-3], f[0:2, 3:-3], c[:5, 3:-3].any(axis=0)
         if (outside >= 0).all():
             seen = np.abs(inside - outside).max(axis=(0, 2)) >= 2
             # The ends of a pill are round: only a short part of them touches its box.

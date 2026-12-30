@@ -6,7 +6,7 @@ folder counts those faults one by one, on designs that the generator was not mad
 
     python proof/run.py                    # build and judge the 29 practice pages
     python proof/run.py NAME ...           # some of them (python proof/pages.py --list)
-    python proof/run.py --reader ppocr     # with the other text reader
+    python proof/run.py --reader ppocr     # with another text reader (tesseract, ppocr)
     python proof/run.py --dorshav          # the four DorShav designs
     python proof/run.py --labels FOLDER    # other designs with hand-made answers
     python proof/run.py --rescore          # judge finished builds again after a change here
@@ -35,11 +35,13 @@ same letters, in its place, in its colour and drawn properly; a box has to be on
 with every edge within 2 pixels (or 90% overlap); a picture has to look the same; and no
 other patch of the page may look different. Each fault says whether it can be **seen**.
 The rest look right but are built wrong, such as a word that is only part of an image.
+So is an image laid over a wrong line or border to hide it (`patch`): the page looks right, and
+the mistake is still in it.
 
 Faults don't hide each other: where a box is lost, a blemish inside it still counts, and so
 does every other damaged place in a photo, however large the photo is. What is clearly one
 mistake is one blemish: marks right on the outline of one box, marks within 40 pixels of each
-other in one picture, or a line that words cut into pieces. An edge may be one pixel off.
+other in one picture, or one line in pieces (cut by words, or with short gaps). An edge may be one pixel off.
 
 A page whose build crashed counts as all wrong. A summary says which pages are missing, and
 which results come from another reader or from an older version of the score.
@@ -98,6 +100,7 @@ compared with these.
   typefaces, it finds 95%. It doesn't find letters that melt together ("burn" as "bum"), O for 0,
   I for l, or capitals for small letters of the same shape, and now and then it marks a crowded
   letter that is fine. A page that passes can still have a wrong small letter or digit.
+- Small marks along the outline of one box count once, however many there are.
 - Where a box is lost, a very faint patch inside it counts as part of the lost box.
 - A thin line through a word (2 pixels) is missed; a thicker one is found.
 - A word that is evenly bolder or thinner than in the design is not a fault yet.

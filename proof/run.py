@@ -110,6 +110,7 @@ def one(browser, name, truth, out, reader, again=False):
         if again:
             html = (out / "index.html").read_text(encoding="utf-8")
             report = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            stamp["reader"] = report.get("reader", reader)       # the one it was built with
         else:
             html, report = build(design, out, name, holdout=True, browser=browser, log=lambda *_: None, reader=reader)
         result, page = judge(browser, html, truth)
@@ -157,12 +158,12 @@ def summary(results, title, wanted, reader=None):
         if t[g]["all"]:
             out.append(f"| {g} | {t[g]['right']} | {t[g]['all']} | {t[g]['right'] / t[g]['all']:.1%} | {t[g]['worst']:.1%} |")
     out += ["", "| Fault | Count |", "|---|---|"] + [f"| {k} | {v} |" for k, v in t["kinds"].items()]
-    out += ["", "| Page | Words | Boxes | Pictures | Blemishes | Faults | Seen | Page is image | Mean error |",
-            "|---|---|---|---|---|---|---|---|---|"]
+    out += ["", "| Page | Words | Boxes | Pictures | Blemishes | Faults | Seen | Images | Page is image | Mean error |",
+            "|---|---|---|---|---|---|---|---|---|---|"]
     for r in sorted(results, key=lambda r: -len(r.get("faults", [0] * 9999))):
-        out.append(f"| {r['name']} | crashed | | | | | | | |" if r.get("crashed") else
+        out.append(f"| {r['name']} | crashed | | | | | | | | |" if r.get("crashed") else
                    f"| {r['name']} | {share(r, 'words')} | {share(r, 'boxes')} | {share(r, 'pictures')} | "
-                   f"{r['blemishes']} | {len(r['faults'])} | {sum(f['seen'] for f in r['faults'])} | {r['image_share']:.0%} | {r['mae']} |")
+                   f"{r['blemishes']} | {len(r['faults'])} | {sum(f['seen'] for f in r['faults'])} | {r.get('images', '–')} | {r['image_share']:.0%} | {r['mae']} |")
     return "\n".join(out) + "\n"
 
 
@@ -175,7 +176,8 @@ def main():
     ap.add_argument("--part", default="1/1")
     ap.add_argument("--summary", action="store_true", help="only sum up the pages that are built already")
     ap.add_argument("--rescore", action="store_true", help="judge the pages that are built already again")
-    ap.add_argument("--reader", choices=ocr.READERS, default="tesseract")
+    ap.add_argument("--reader", choices=ocr.READERS, default=ocr.READERS[0],
+                    help="text reader (default %(default)s)")
     ap.add_argument("--out")
     args = ap.parse_args()
     if sum(map(bool, (args.final, args.dorshav, args.labels))) > 1:
