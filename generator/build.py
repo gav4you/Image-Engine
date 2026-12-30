@@ -146,7 +146,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         fonts, lettering = {}, {}
         if rebuild_fonts:
             fitted, typefaces = typeface.tell_apart(browser, make(texts), source, plate, texts, fitted)
-            fonts, lettering = typeface.rebuild(browser, make(texts), source, plate, fitted)
+            fonts, lettering = typeface.rebuild(browser, make(texts), source, plate, fitted, texts)
             lettering["narrow_lines"] = sum(map(bool, narrow))
             lettering["more_typefaces"] = typefaces
             lettering["widths"] = {c: round(v, 3) for c, v in widths.items()}

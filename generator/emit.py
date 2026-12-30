@@ -51,6 +51,7 @@ class Text:
     nudges: list = field(default_factory=list)   # per word (dx, dy, scale), see textfit.nudge_words
     weights: list = field(default_factory=list)  # per word, where a line mixes them
     em_ascent: float = 0.0        # the font's layout ascent per px of size
+    family: str = ""              # a font of its own, for the letters that IESans's faces don't show well
 
     @property
     def text(self):
@@ -118,14 +119,18 @@ def font_faces(weights, fonts=None):
     A rebuilt font (typeface.rebuild) is IESans with this design's lettering
     traced in and the same metrics; it keeps the family name IESans in the
     page's CSS so nothing else changes, while its own name table says IEPage.
+    A key (family, weight) in `fonts` is one line's own font (Text.family). It
+    holds only that line's characters; IESans stands behind it for any others.
     """
     fonts = fonts or {}
     rules = []
-    for w in sorted(set(weights)):
-        raw = fonts[w] if w in fonts else (FONTS / f"IESans-{w}.woff2").read_bytes()
+    lines = sorted((k for k in fonts if isinstance(k, tuple)), key=lambda k: (len(k[0]), k))
+    for key in [*sorted(set(weights)), *lines]:
+        family, w = key if isinstance(key, tuple) else ("IESans", key)
+        raw = fonts[key] if key in fonts else (FONTS / f"IESans-{w}.woff2").read_bytes()
         data = base64.b64encode(raw).decode()
-        note = "/* this design's lettering, rebuilt by generator/typeface.py */" if w in fonts else ""
-        rules.append(f'{note}@font-face{{font-family:"IESans";font-style:normal;'
+        note = "/* this design's lettering, rebuilt by generator/typeface.py */" if key in fonts else ""
+        rules.append(f'{note}@font-face{{font-family:"{family}";font-style:normal;'
                      f'font-weight:{w};src:url(data:font/woff2;base64,{data}) format("woff2");}}')
     return "\n".join(rules)
 
@@ -157,7 +162,7 @@ def raster_html(r, depth):
 def text_html(t, depth):
     ox, oy = origin(t.parent)
     style = [f"left:{px(t.x - ox)}", f"top:{px(round(t.baseline) - t.ascent - oy)}",
-             f"font:{t.weight} {px(t.size)}/normal IESans,sans-serif"]
+             f"font:{t.weight} {px(t.size)}/normal {t.family and t.family + ','}IESans,sans-serif"]
     if t.spans:
         return words_html(t, style, depth)
     if abs(t.letter) >= 0.01:
@@ -260,7 +265,7 @@ body{{position:relative;width:{size[0]}px;height:{size[1]}px;overflow:hidden;bac
 font-family:IESans,sans-serif}}
 .c{{position:absolute;box-sizing:border-box}}
 .r{{position:absolute;display:block}}
-.t{{position:absolute;margin:0;white-space:pre;z-index:1}}
+.t{{position:absolute;margin:0;white-space:pre;z-index:1;font-variant-ligatures:none}}
 .w{{position:absolute;top:0}}"""
     body = children_html(top_rasters, roots, top_texts, 1)
     return f"""<!DOCTYPE html>

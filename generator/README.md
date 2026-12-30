@@ -190,8 +190,17 @@ drawing it in the same headless Chrome that scores the page.
    "2", "3", "4" or "5" must have its ink on the right side. Tried with each
    digit drawn cleanly as each other one, in IESans and more than 20 other
    fonts, none gets through. Blurred like 11 to 16px print, about 1 in 100
-   still does. Letters have no such proof: a misread letter can still be drawn
-   like the one in the picture. Where two or three
+   still does. Every drawn letter and digit is also held against all others on
+   the page and against IESans's (`misread`). One that looks more like another
+   letter than like its own is not traced, so the letter that was read is what
+   the page shows. Tried on 20,600 letters of 40 pages with made-up
+   misreadings of look-alikes, it catches 97% of those that happen once on a
+   page, 82% that happen twice and 73% that happen three times, because then
+   they speak for each other. It also doubts 2.8% of the letters that were
+   read right; those are drawn plainly. The report lists all of them under
+   `looks_like_another`.
+   Letters that differ only in height ("c" and "C"), and "I", "l" and "1",
+   count as one. Where two or three
    samples disagree (median registered error above 0.02), the first that is
    sound is used alone, or IESans if they are digits. A hanging "J" can put a whole line's baseline too
    low, so the baseline is judged against the face's other letters. Without
@@ -203,6 +212,17 @@ drawing it in the same headless Chrome that scores the page.
    Without the baseline check, Student's "Thu, Jan 9" lost its comma, which
    was traced from the foot of the "u" and drawn against it. Every other
    accepted character lies within 1.46px of its baseline.
+
+   One set of letters per face still mixes lines: a picture draws the same
+   typeface a little thicker in one line and a little wider in the next. So
+   each line gets a small font of its own, named "L1", "L2" and so on, with
+   letters traced from that line alone. A letter that can't be traced there
+   keeps the face's, and one that isn't in the line's font falls back to
+   IESans. Every tracing is thinned until it holds as much ink as the picture
+   has there; before, letters came out up to 40% too heavy. The gaps between
+   the design's letters go into the line's font as kerning, and each word
+   starts where its first letter does. Ligatures are off, because they would
+   undo both.
 8. **Write the page** (`emit.py`). Every element is absolutely positioned
    inside its innermost container, so the DOM nests like the design. Text
    paints above images and boxes. Each word is a span at its own offset;
@@ -365,7 +385,8 @@ it, of which the reading is 22–36 s. The parts below were timed with
 Tesseract, at 31–39 s a page here and 47–60 s on CI: OCR 2–3 s, segmentation 2.5–3 s, images 0.5 s,
 text fitting 9–10 s, word moves 5–6 s, rebuilding the lettering 8–11 s and
 evaluation 5–8 s. Each page is 0.9–1.0 MB because the images are lossless
-and the fonts are embedded. A page has 26–39 containers, 67–112 images and
+and the fonts are embedded. With a font for each line the four pages take
+1.2–2.0 MB, and rebuilding the lettering about 36 s instead of 11 s. A page has 26–39 containers, 67–112 images and
 76–114 text elements.
 
 Splitting each page's error by region shows where the rest of the MAE is.
@@ -693,9 +714,11 @@ Faults that change what the page says:
   `--reader tesseract` still reads icons as words ("all" from Staff's bar
   chart, "38K" for "⌘K") and `--reader ppocr` still reads "(3)" as
   "(ε)" and joins "StudentsModule".
-- **A misread letter can be hidden.** It is drawn like the letter in the
-  picture where the two have the same parts and holes, so the page looks
-  right and its text is wrong. Digits are checked harder (see step 7).
+- **A misread letter can still be hidden**, drawn like the picture's while the
+  text is wrong. Of made-up misreadings about 3 in 100 get through where
+  one happens once on a page, 18 in 100 where it happens twice and 27 in 100
+  where it happens three times (see step 7). "c" for "C" and "I" for "l" or "1" always get
+  through, because they are drawn alike.
 - **Two digits far apart can be read as one number**: "7 9" in very small
   print came out as "79". That is text-reader's reading.
 - **A minus with a space before its number is lost** ("− 40" gives "40"),
@@ -717,10 +740,11 @@ Faults of lettering:
   too: plain Liberation Sans comes out partly at 400 and partly at 500. Each piece of text is
   weighed on its own, so in Staff's "Staff Operations • Support • Coordinate
   • Deliver" the third is bolder than the others.
-- **Serif lettering is the weakest.** On the bourbon-shop pages about one word
-  in eight is drawn badly: thick and thin letters in one word, letters a
-  little off their line, small capitals on a label. One line lost a comma
-  between two words.
+- **A doubted letter can stand out.** It is drawn in IESans where the line has
+  no other of its kind: the "F" of a serif "FURY", the "Q" of "ACQUIRE".
+- **Small capitals are drawn wrong.** A larger first capital ("Seven", "One",
+  "Eternity.") comes out as small as the others or cut.
+- **A comma is lost** between two words of one line on a bourbon-shop page.
 - **A line in a typeface of its own can keep another's letters.** One short
   line that differs only a little is not split off, because unevenly set
   letters look just as different. Splitting it cost Teacher's "Grading" its
@@ -759,9 +783,9 @@ Causes and limits:
   synthesis correlation is low, for example Teacher's "2h", "18" and "AM". It
   stays in the picture.
 - **The lettering is still approximate.** Rebuilt glyphs follow the
-  pictures' letters, but each character and weight gets one shape for all
-  sizes, a character drawn once keeps that one drawing's offset, and
-  characters that are not on the page or fail the glyph checks keep IESans.
+  pictures' letters, but a line has one shape for each character, a
+  character drawn once keeps that one drawing's offset, and
+  characters that fail the glyph checks everywhere keep IESans.
   Each character has one learned width for all weights, so the spacing
   inside words still differs a little.
   Text was 54–64% of each page's remaining MAE on d731d7e.
@@ -877,7 +901,6 @@ Set aside:
 3. One weight for labels that belong together (list rows, the pieces of a
    subtitle). Letting rows share their evidence was tried and made it worse
    (see *Tried and removed*).
-4. Rebuilt letters per size band instead of one shape for all sizes.
 
 ## Files
 
