@@ -88,7 +88,7 @@ REDRAW = """() => {
     for (const scale of Object.values(chart.scales || {})) {
       for (const k of ['_longestTextCache', 'longestTextCache']) if (scale[k]) scale[k] = {};
     }
-    chart.update('none');
+    chart.update(Chart.animationService ? {duration: 0} : 'none');       // version 2, or later
   }
 }"""
 
