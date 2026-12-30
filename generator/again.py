@@ -147,6 +147,24 @@ def agreed(found):
     return text, float(np.median([f[1] for f in same])), same
 
 
+def without_icons(source, words, engine):
+    """The words without the lone digits that hardly any recogniser reads again.
+
+    An arrow was a sure "7", a ring of people an "8", and Hebrew letters "77".
+    Cut out by itself a real digit is read by at least two of the six.
+    """
+    lone = [w for w in words if re.fullmatch(r"\d{1,2}", w.text)]
+    inks = []
+    for w in lone:
+        x0, y0, x1, y1 = (int(v) for v in w.box)
+        rim = source[max(0, y0 - 2):y1 + 2, max(0, x0 - 2):x1 + 2]
+        ground = np.median(np.concatenate([rim[0], rim[-1], rim[:, 0], rim[:, -1]]), axis=0)
+        inks.append((w.box, source[y0:y1, x0:x1], ground))
+    found = readings(engine, inks) if inks else []
+    icons = [w for w, six in zip(lone, found) if sum(re.sub(r"\W", "", f[0]) == w.text for f in six) < 2]
+    return [w for w in words if not any(w is i for i in icons)]
+
+
 def missed_words(source, words, engine):
     """Words of the picture that are not among `words`: numbers in badges, and words of four letters or more.
 

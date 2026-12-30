@@ -22,6 +22,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import again  # noqa: E402
 import emit  # noqa: E402
 import evaluate  # noqa: E402
 import ocr  # noqa: E402
@@ -1148,7 +1149,7 @@ class ReaderTests(unittest.TestCase):
     def test_split_word_cuts_at_separators(self):
         parts, marks = ocr.split_word("Torah•Growth", (0, 0, 120, 20))
         self.assertEqual(parts, [("Torah", (0, 0, 50, 20)), ("Growth", (60, 0, 120, 20))])
-        self.assertEqual(marks, [(50, 0, 60, 20)])
+        self.assertEqual(marks, [("•", (50, 0, 60, 20))])
         self.assertEqual(ocr.split_word("4:00", (0, 0, 40, 20)), ([("4:00", (0, 0, 40, 20))], []))
 
     def test_split_word_keeps_a_sign_with_its_number(self):
@@ -1173,10 +1174,97 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(kept("Home", ">", "Charts"), [])
         self.assertEqual(kept("Home", "|", "Shop"), [])
         self.assertEqual(kept("-", "Menu"), [])
+        self.assertEqual(kept("size", "=", "MAU"), ["="])
+        self.assertEqual(kept("=", "Menu"), [])
+        self.assertEqual(kept("v4", "—"), ["—"])
+        self.assertEqual(kept("Menu", "-"), [])
         number = ocr.Word("12", 99.0, (30, 0, 50, 20), "textreader")
         for height, words in ((13, 1), (19, 0)):
             sign = ocr.Word("<", 99.0, (10, 10 - height // 2, 20, 10 - height // 2 + height), "textreader")
             self.assertEqual(len(ocr.signs([sign, number], [number])), words)
+
+    def test_marks_between_words_are_text_and_bullets_are_not(self):
+        def kept(text, box, *words):
+            words = [ocr.Word("Word", 99.0, b, "textreader") for b in words]
+            return len(ocr.marks([ocr.Word(text, 99.0, box, "textreader"), *words], words))
+
+        left, right = (0, 10, 40, 26), (56, 10, 96, 26)
+        self.assertEqual(kept("•", (46, 16, 50, 20), left, right), 1)
+        self.assertEqual(kept("›", (46, 14, 50, 22), left, right), 1)
+        self.assertEqual(kept("→", (46, 16, 50, 20), left, right), 0)
+        self.assertEqual(kept("•", (46, 16, 50, 20), left), 0)               # a status light
+        self.assertEqual(kept("•", (46, 16, 50, 20), right), 0)              # a list
+        self.assertEqual(kept("•", (68, 16, 72, 20), left, (76, 10, 110, 26)), 0)    # a legend
+        self.assertEqual(kept("•", (42, 12, 54, 24), left, right), 0)        # too large for type
+        self.assertEqual(kept("•", (46, 23, 50, 27), left, right), 1)        # at the foot of the line
+        self.assertEqual(kept("•", (46, 28, 50, 32), left, right), 0)
+
+    def test_a_mark_joins_the_line_of_its_words(self):
+        words = [self.word(t, b) for t, b in (("Pro", (0, 10, 30, 24)), ("·", (35, 17, 37, 19)),
+                                              ("Business", (42, 10, 100, 24)))]
+        self.assertEqual([[w.text for w in line.words] for line in ocr.group_lines(words)],
+                         [["Pro", "·", "Business"]])
+
+    @staticmethod
+    def word(text, box):
+        return ocr.Word(text, 99.0, box, "textreader", ink=box, color=(0, 0, 0), background=(255, 255, 255))
+
+    def test_the_fonts_have_every_mark(self):
+        for weight in textfit.WEIGHTS:
+            self.assertFalse([c for c in ocr.MARKS | {"©", "=", "–", "—"}
+                              if ord(c) not in typeface.Face(weight).cmap])
+
+    def test_a_number_counts_only_when_the_recognisers_agree(self):
+        def votes(*rows):
+            return again.agreed([(t, c, 0, 5) for t, c in rows])
+
+        five = [("7", 0.99)] * 5
+        self.assertEqual(votes(*five, ("1", 0.5))[0], "7")
+        self.assertIsNone(votes(*five, ("1", 0.7)))              # another one is fairly sure of a "1"
+        self.assertIsNone(votes(*five[:4], ("1", 0.5), ("", 0)))
+        self.assertIsNone(votes(*[("7", 0.9)] * 6))              # none is sure
+        self.assertIsNone(votes(*[("", 0.0)] * 6))
+
+    @staticmethod
+    def badge(text="", ring=False):
+        """A red badge with white ink on a white page: (picture, the badge's box)."""
+        from PIL import Image, ImageDraw, ImageFont
+        img = Image.new("RGB", (120, 80), (255, 255, 255))
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle((40, 30, 62, 50), radius=5, fill=(231, 74, 59))
+        if ring:
+            draw.ellipse((46, 35, 56, 45), outline=(255, 255, 255), width=2)
+        draw.text((51, 40), text, font=ImageFont.load_default(size=14), fill=(255, 255, 255), anchor="mm")
+        return np.asarray(img)
+
+    def test_only_numbers_count_in_a_badge(self):
+        def read(text, img):
+            def recogniser(crops):
+                return [([(c, 0.99, i / 9, (i + 1) / 9) for i, c in enumerate(text)], None) for _ in crops]
+            return again.missed_words(img, [], mock.Mock(recognize=recogniser, second=recogniser, third=recogniser))
+
+        (word,) = read("7", self.badge("7"))
+        self.assertEqual((word.text, word.light), ("7", True))
+        self.assertTrue(textfit.trusted(word))
+        self.assertTrue(41 < word.box[0] < word.box[2] < 62 and 31 < word.box[1] < word.box[3] < 50, word.box)
+        self.assertEqual([w.text for w in read("3+", self.badge("3+"))], ["3+"])
+        self.assertEqual(read("f", self.badge("f")), [])
+        self.assertEqual(read("0", self.badge(ring=True)), [])
+        self.assertEqual(again.missed_words(self.badge("7"), [word], None), [])     # read before
+
+    def test_an_icon_read_as_a_digit_is_dropped(self):
+        def recogniser(text):
+            return lambda crops: [([(c, 0.9, 0.1, 0.9) for c in text], None) for _ in crops]
+
+        words = [self.word("7", (46, 34, 56, 46)), self.word("Seven", (0, 0, 30, 10))]
+        for texts, left in ((("7", "", ""), 2), (("", "→", ""), 1)):
+            engine = mock.Mock(**dict(zip(("recognize", "second", "third"), map(recogniser, texts))))
+            self.assertEqual(len(again.without_icons(self.badge("7"), words, engine)), left)
+
+    @unittest.skipUnless(ocr.tr_available(), "needs text-reader")
+    def test_a_number_in_a_badge_is_read(self):
+        for text in ("7", "0", "12"):
+            self.assertEqual([w.text for w in again.missed_words(self.badge(text), [], ocr.tr_engine())], [text])
 
     def test_a_piece_of_a_word_is_not_read_twice(self):
         from unittest import mock

@@ -340,7 +340,7 @@ def measured_words(image, adaptive=True, reader="tesseract"):
         words = read_pp(source)
     elif reader == "textreader":
         import again
-        words = read_tr(source)
+        words = again.without_icons(source, read_tr(source), tr_engine())
         words += again.missed_words(source, words, tr_engine())
     else:
         raise ValueError(f"unknown reader {reader!r}; choose one of {', '.join(READERS)}")
