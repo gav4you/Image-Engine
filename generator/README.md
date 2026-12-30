@@ -71,8 +71,23 @@ drawing it in the same headless Chrome that scores the page.
    wide as the reader's box. A line ruled under a heading, and an ornament
    standing on it, is not the heading's ink and stays in the picture. A doubtful reading of one or two characters
    is an icon and is left out. A sign beside a number belongs to the text
-   ("<5", "p < 0.05", "0.5 - 1.5", "8 | 3"), and so does a dash between two
-   words. The same marks elsewhere are icons and dividers. With `--reader tesseract`, Tesseract runs on
+   ("<5", "p < 0.05", "0.5 - 1.5", "8 | 3"), and so does a dash or "="
+   between two words and a long dash after one. A dot or an angle counts
+   where it stands midway between two words at the size it has in type
+   ("Torah • Guidance", "Home › Charts"), and "©" beside a word. The same
+   marks elsewhere are icons, bullets, legends and dividers.
+
+   text-reader's line finders pass over a lone number in a small badge, so
+   `again.py` finds such places from the picture's flat colours, cuts each
+   out and gives it to the three recognisers that text-reader consists of,
+   twice each. A number counts when five of the six readings agree, three of
+   them are at least 95% sure and no other is over 60% sure. Each
+   character must be one piece of ink, and the digits as high as each other,
+   on one line and shaped like digits, so that "3.14" is not read as "14",
+   "2⁵" as "25" or the initials "OO" as "00". A stray word of
+   four letters or more on a flat ground is read the same way. The same six
+   readings turn a short number down that text-reader took from an arrow, a
+   ring of people or Hebrew letters. With `--reader tesseract`, Tesseract runs on
    the picture at 2× scale in grey and in inverted grey, and adaptive-Otsu
    and Sauvola passes add only confident words of four letters or more. With
    `--reader ppocr`, PP-OCRv6 reads the lines instead. Its per-character boxes split each line into
@@ -95,7 +110,7 @@ drawing it in the same headless Chrome that scores the page.
    the check and stay in the picture. A word of two characters or more that
    text-reader is at least 95% sure of is kept even if the check fails,
    because with that reader the check only cost real words ("Program" in a
-   ring, "AM" in light grey). Numbers behind a "+" or "−" are still checked.
+   ring, "AM" in light grey).
 3. **Remove text** (`segment.py`). Verified glyphs are inpainted (Telea),
    leaving the *plate*. A straight line that runs past a word above and below
    it is the side of a box beside it (`sides_beside`): it stays whole, and its
@@ -756,38 +771,49 @@ text-reader is also slower: 22–36 s a page on two threads, against
 Measured 2026-12-30 with `proof/`, which looks at every word of the built
 page: it must be live text with the right letters, in its place and drawn
 like the design's. All columns are read with text-reader. "First" is d577861,
-"boxes" adds the boxes from edges, "now" adds the letters of each line.
+"boxes" adds the boxes from edges, "letters" the letters of each line and the
+touch-ups (08d9b2e), "now" the marks between words and the second look at
+badges.
 
-| Pages | First | Boxes | Now |
-|---|---|---|---|
-| 29 practice pages from open-source templates | 1863 of 1949 (95.6%) | 1877 (96.3%) | **1886 (96.8%)** |
-| 7 bourbon-shop pages with serif lettering | 1094 of 1137 (96.2%) | 1096 (96.4%) | **1100 (96.7%)** |
-| 4 dashboard designs | 760 of 783 (97.1%) | **761 (97.2%)** | 759 (96.9%) |
+| Pages | First | Boxes | Letters | Now |
+|---|---|---|---|---|
+| 29 practice pages from open-source templates | 95.6% | 96.3% | 1886 of 1951 (96.7%) | **1920 (98.4%)** |
+| 7 bourbon-shop pages with serif lettering | 96.2% | 96.4% | **1103 of 1137 (97.0%)** | 1102 (96.9%) |
+| 4 dashboard designs | 97.1% | 97.2% | 763 of 783 (97.4%) | **773 (98.7%)** |
 
-The "boxes" column was scored just before that change's last small edit.
-The words still wrong now, by what is wrong with them:
+The first two columns come from an earlier version of the score, which counted
+two words fewer and took some right dashes and dots for wrong ones. The words
+still wrong, by what is wrong with them, before the last step and now:
 
 | Fault | Practice | Bourbon shops | Dashboards |
 |---|---|---|---|
-| Left in the picture | 29 | 7 | 13 |
-| Drawn badly | 16 | 16 | 3 |
-| Moved | 7 | 9 | 2 |
-| Missing | 7 | 1 | 0 |
-| Misread | 2 | 4 | 4 |
-| Another letter's shape | 0 | 0 | 2 |
-| Wrong colour | 2 | 0 | 0 |
-| *An icon read as text* | 3 | 0 | 0 |
-| *On the page but not in the design* | 15 | 17 | 1 |
+| Left in the picture | 23 → 4 | 7 → 9 | 13 → 1 |
+| Drawn badly | 15 → 16 | 15 → 16 | 3 → 2 |
+| Moved | 7 → 7 | 9 → 9 | 2 → 2 |
+| Missing | 15 → 0 | 1 → 1 | 0 → 0 |
+| Misread | 2 → 2 | 2 → 0 | 0 → 1 |
+| Another letter's shape | 0 → 0 | 0 → 0 | 2 → 3 |
+| Wrong colour | 3 → 2 | 0 → 0 | 0 → 1 |
+| *An icon read as text* | 3 → 1 | 0 → 0 | 0 → 0 |
+| *On the page but not in the design* | 12 → 9 | 17 → 9 | 1 → 1 |
 
-The last two rows are not part of the word counts above it.
+The last two rows are not part of the word counts above it. Most of what the
+last step won are marks such as "•" and "›", which count as words here, and
+not words of letters.
 
-Against the "boxes" column seven pages lost words: gentelella-chartjs,
-one-page-wonder-index, personal-projects, soft-ui-dashboard-billing,
-ef-acquire and Rabbi one each, and Teacher two. The score forgives letters that are only slightly uneven, so
-most of what this step changed shows in the mean error and not in the words.
-It fell on 38 of the 40 pages, and rose on one-page-wonder-index (0.66 to
-0.75) and resume-index (0.47 to 0.50), where a right "g" and "O" in large
-headings were doubted and drawn plainly.
+What the last step cost: on the bourbon-shop page 7s-shepherds the "J" of
+"JOURNEY" now runs into the "O": the traced "J" passed the check of its shape
+before and doesn't now, and the plain one is wider. Two Hebrew names that read
+"77" and "717" there are pictures again, which is why that column has two
+more. On Staff, which was not used to set anything, one "·" became "•", which
+counts as misread. Faults a person can see went from 78 to 58, 65 to 56 and 42
+to 44; without touch-ups from 190 to 165, 141 to 132 and 105 to 107. The
+dashboards' rise is marks that are now text in slightly the wrong colour or
+shape and were a picture before.
+
+The letters of each line lowered the mean error on 38 of the 40 pages. It
+rose on one-page-wonder-index (0.66 to 0.75) and resume-index (0.47 to 0.50),
+where a right "g" and "O" in large headings were doubted and drawn plainly.
 These pages were used to find and tune the fixes, so they don't show how
 the generator does on designs it has never seen. Seven more pages of the
 bourbon shops, and 30 of the templates, are kept unseen for that.
@@ -872,9 +898,27 @@ Faults that change what the page says:
 - **A doubtful sign is not live text.** Under 75% sure for "<" and ">", or 90%
   for the others, it stays in the picture, and copied text lacks it. On a dark
   background that happens more often.
-- **One number is not live text.** Staff's large "+12%" stays in the
-  picture. Its "+" is far smaller than IESans's, and as live text its digits
-  ran into each other.
+- **Some small text is still a picture**: a single letter in a badge or an
+  avatar (Gentelella's "G"), because an icon there looks the same to the
+  recognisers, and "CO" in resume-index's narrow address line. Of 3,000
+  whole numbers drawn in badges in ten typefaces at 9 to 15 px, 2,455 were
+  read right, 545 stayed a picture and none was read wrong; nearly all of
+  those left have two digits or more, which touch or are under 8 px tall.
+  Blurred and saved as JPEG they nearly all stay a picture. So do a number
+  that reaches its badge's edge, one with a point, a sign or a raised digit
+  ("3.14", "-7", "2⁵"), and most badges of one colour that stand within 4 px
+  of each other.
+- **A few badges can still give a wrong number**, where text-reader itself
+  misses them. With letters set 0.5 to 1.5 px closer than normal, a point or
+  a minus can melt into its digit: 16 of 900 such badges, "-4" as "4" among
+  them, and none at normal spacing. An underline or a strike through a number
+  was lost in 6 of 300. Cyrillic letters shaped like digits, such as "З" and
+  "б", were read as "3" and "6" in 40 of 300.
+- **An icon that shows characters can count as text.** Of 4,910 icons from
+  Bootstrap Icons and Font Awesome drawn in badges, two did, and both
+  show what was read: the eBay and Hips logos.
+- **Hebrew is not read.** Hebrew names stay in the picture. Where text-reader
+  takes such letters for numbers ("77"), they are turned down.
 
 Faults of lettering:
 
@@ -1053,6 +1097,7 @@ Set aside:
 | `build.py` | pipeline and CLI for one or more designs |
 | `run_all.py` | all references, prototype scores, summary, regression limits |
 | `ocr.py` | text-reader (box snapping), Tesseract passes, PP-OCRv6 reader (separator split, glyph snapping), plausibility filter, glyph measurement, line grouping |
+| `again.py` | second look with text-reader's three recognisers: numbers in badges, stray words, icons read as numbers |
 | `segment.py` | plate, components, fills, shapes, snapping, growth, shadows, image regions and their growth under cards |
 | `textfit.py` | canvas metrics, word verification, analytic text fit, bold and regular parts of a line, render refinement, per-word moves |
 | `typeface.py` | the design's lettering rebuilt as fonts: character widths, glyph samples, registration, tracing, glyph checks |
