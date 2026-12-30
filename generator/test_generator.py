@@ -262,6 +262,25 @@ class BoxTests(unittest.TestCase):
             self.assertLess(abs(sides[side][1][0] - want), 6, side)
         self.assertEqual(card.box, (100, 100, 900, 499))
 
+    def test_a_small_round_field_between_pixels_keeps_its_faint_lines(self):
+        # Half a pixel lower, the lines above and below are two rows at half
+        # strength. The field is too round to measure each side on its own.
+        dark, light, inside = (17, 24, 39), (229, 231, 235), (31, 41, 55)
+        big = np.zeros((40 * 8, 200 * 8, 3), np.uint8)
+        big[:] = dark
+        for inset, colour in ((0, light), (1, inside)):
+            y0, y1, x0, x1 = (int(8 * v) for v in (4.5 + inset, 36.5 - inset, 10 + inset, 190 - inset))
+            mask = segment.round_rect_mask(y1 - y0, x1 - x0, (8 * (10 - inset),) * 4)
+            big[y0:y1, x0:x1][mask] = colour
+        img = canvas(dark)
+        img[300:340, 500:700] = cv2.resize(big, (200, 40), interpolation=cv2.INTER_AREA)
+        found, _ = self.analyze(img)
+        field = self.assertBox(found, (510, 304, 690, 337))
+        for side in ("top", "bottom"):
+            width, colour = field.sides.get(side, field.border)
+            self.assertEqual(width, 2, side)
+            self.assertLess(abs(colour[0] - (17 + 229) / 2), 20, side)
+
     def test_a_gradient_button_stays_one_box(self):
         img = canvas((7, 26, 56))
         box = (20, 100, 228, 148)

@@ -997,7 +997,7 @@ def add_lines(plate, roots):
         if c.kind == "box" and c.area >= 3000 and not any(shared):
             for side in SIDES:
                 bar = accent(plate, c.box, side)
-                if bar and not (c.border and bar[0] <= c.border[0] + 1):
+                if bar:
                     c.sides[side] = bar
         if c.border and c.kind == "box":
             for i, side in enumerate(SIDES):

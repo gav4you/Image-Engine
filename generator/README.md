@@ -804,6 +804,8 @@ Faults of shape:
 - **A full-page glow is one image.** Where no gradient comes close to the
   background (a radial glow, soft blobs of colour), the whole page becomes a
   picture.
+- **Faint strips inside a page frame are missed.** A header or sidebar within
+  about 10 levels of the frame's colour is drawn in the frame's colour.
 - **A pale card with a darker panel just inside it can be dropped** as if it
   were the panel's shadow. This took a card within 7 levels of the page.
 
