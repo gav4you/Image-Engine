@@ -325,6 +325,21 @@ class PlantedFaults(unittest.TestCase):
         got = self.only(add(wrong + f'<img src="{src}" style="left:{x0}px;top:{y0}px">'), "pictures", "patch", seen=False)
         self.assertEqual(len(got), 1)
 
+    def test_a_page_is_also_judged_without_its_touch_ups(self):
+        import json, tempfile
+        import run
+        cover = ('<i style="left:500px;top:500px;width:200px;height:8px;background:#dc2626"></i>'
+                 '<img src="data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'220\' height=\'20\'>'
+                 '<rect width=\'220\' height=\'20\' fill=\'%23eef1f6\'/></svg>" style="left:490px;top:494px;width:220px;height:20px">')
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            run.Image.fromarray(self.truth["frame"]).save(out / "design.png")
+            (out / "index.html").write_text(add(cover), encoding="utf-8")
+            (out / "report.json").write_text(json.dumps(dict(score=dict(mae=0), touch_up_boxes=[[490, 494, 710, 514]])))
+            got = run.one(self.browser, "a", self.truth, out, "ppocr", again=True)
+        self.assertEqual((sum(f["seen"] for f in got["faults"]), got["seen_without"], got["touch_ups"]), (0, 1, 1))
+        self.assertIn("Without the 1 touch-ups 1 faults", run.summary([got], "t", ["a"]))
+
     def test_missing_emoji(self):
         self.only(PAGE.replace("&#x2705; Done", "<span style='visibility:hidden'>&#x2705;</span> Done"
                                .replace("<span style='", "<span style='position:static;")), "pictures", "damaged")
