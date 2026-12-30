@@ -1452,6 +1452,22 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(read("11", tiny), [])
         self.assertEqual(read("1+", tiny), ["1+"])
 
+    def test_a_badges_digits_stand_in_a_row(self):
+        def row(text, *ink):
+            img = np.zeros((20, 40, 3), np.uint8)
+            for x0, y0, x1, y1 in ink:
+                img[y0:y1, x0:x1] = 255
+            return again.one_piece_each(text, img, np.zeros(3))
+
+        first, second = (2, 2, 10, 16), (14, 2, 22, 16)
+        self.assertTrue(row("25", first, second))
+        self.assertFalse(row("25", first, (14, 2, 19, 10)))                 # raised and smaller: "2⁵"
+        self.assertFalse(row("25", first, (14, 8, 19, 16)))                 # smaller on the same foot
+        self.assertFalse(row("25", first, (14, 5, 22, 19)))                 # as high but lower
+        self.assertFalse(row("25", first, (11, 14, 13, 16), second))        # "2.5"
+        self.assertFalse(row("25", first))
+        self.assertTrue(row("2+", first, (14, 6, 20, 12)))
+
     def test_a_badge_holds_its_number_in_the_middle(self):
         def inks(img):
             return len(again.badge_inks(img, *again.flat_areas(img)))

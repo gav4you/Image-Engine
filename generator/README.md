@@ -763,21 +763,21 @@ badges.
 
 | Pages | First | Boxes | Letters | Now |
 |---|---|---|---|---|
-| 29 practice pages from open-source templates | 1863 of 1949 (95.6%) | 1877 (96.3%) | 1886 (96.8%) | **1912 (98.1%)** |
-| 7 bourbon-shop pages with serif lettering | 1094 of 1137 (96.2%) | 1096 (96.4%) | **1102 (96.9%)** | 1101 (96.8%) |
-| 4 dashboard designs | 760 of 783 (97.1%) | 761 (97.2%) | 759 (96.9%) | **769 (98.2%)** |
+| 29 practice pages from open-source templates | 95.6% | 96.3% | 1886 of 1951 (96.7%) | **1920 (98.4%)** |
+| 7 bourbon-shop pages with serif lettering | 96.2% | 96.4% | **1103 of 1137 (97.0%)** | 1102 (96.9%) |
+| 4 dashboard designs | 97.1% | 97.2% | 763 of 783 (97.4%) | **773 (98.7%)** |
 
-The "boxes" column was scored just before that change's last small edit.
-The words still wrong, by what is wrong with them, before the last step and
-now:
+The first two columns come from an earlier version of the score, which counted
+two words fewer and took some right dashes and dots for wrong ones. The words
+still wrong, by what is wrong with them, before the last step and now:
 
 | Fault | Practice | Bourbon shops | Dashboards |
 |---|---|---|---|
-| Left in the picture | 34 → 10 | 7 → 9 | 13 → 1 |
-| Drawn badly | 15 → 16 | 14 → 15 | 3 → 2 |
+| Left in the picture | 23 → 4 | 7 → 9 | 13 → 1 |
+| Drawn badly | 15 → 16 | 15 → 16 | 3 → 2 |
 | Moved | 7 → 7 | 9 → 9 | 2 → 2 |
-| Missing | 2 → 2 | 1 → 1 | 0 → 0 |
-| Misread | 2 → 2 | 4 → 2 | 4 → 5 |
+| Missing | 15 → 0 | 1 → 1 | 0 → 0 |
+| Misread | 2 → 2 | 2 → 0 | 0 → 1 |
 | Another letter's shape | 0 → 0 | 0 → 0 | 2 → 3 |
 | Wrong colour | 3 → 2 | 0 → 0 | 0 → 1 |
 | *An icon read as text* | 3 → 1 | 0 → 0 | 0 → 0 |
@@ -785,20 +785,17 @@ now:
 
 The last two rows are not part of the word counts above it. Most of what the
 last step won are marks such as "•" and "›", which count as words here, and
-not words of letters. Six of the ten practice "pictures" are "·" that are
-live text on the page: this version of the score takes text of fewer than 4
-pixels for none.
+not words of letters.
 
 What the last step cost: on the bourbon-shop page 7s-shepherds the "J" of
 "JOURNEY" now runs into the "O": the traced "J" passed the check of its shape
-before and doesn't now, and the plain one is wider. Two Hebrew names that read "77" and "717" there are pictures again,
-which is why that column has two more. On Staff, which was not used to set
-anything, one "·" became "•", which counts as misread. Four other misreadings on
-the dashboards and both on the bourbon-shop pages are long dashes that the
-page has right and the score compares with "-". Faults a person can see went
-from 65 to 58, 66 to 57 and 39 to 41; without touch-ups from 177 to 165, 141
-to 132 and 104 to 106. The dashboards' rise is a mark that is now text in
-slightly the wrong colour or shape and was a picture before.
+before and doesn't now, and the plain one is wider. Two Hebrew names that read
+"77" and "717" there are pictures again, which is why that column has two
+more. On Staff, which was not used to set anything, one "·" became "•", which
+counts as misread. Faults a person can see went from 78 to 58, 65 to 56 and 42
+to 44; without touch-ups from 190 to 165, 141 to 132 and 105 to 107. The
+dashboards' rise is marks that are now text in slightly the wrong colour or
+shape and were a picture before.
 
 The letters of each line lowered the mean error on 38 of the 40 pages. It
 rose on one-page-wonder-index (0.66 to 0.75) and resume-index (0.47 to 0.50),
@@ -890,12 +887,19 @@ Faults that change what the page says:
 - **Some small text is still a picture**: a single letter in a badge or an
   avatar (Gentelella's "G"), because an icon there looks the same to the
   recognisers, and "CO" in resume-index's narrow address line. Of 3,000
-  whole numbers drawn in badges in ten typefaces at 9 to 15 px, 2,679 were
-  read right, 321 stayed a picture and none was read wrong. Blurred and saved
-  as JPEG they nearly all stay a picture. So does a number of two digits or
-  more under 8 px tall, one that reaches its badge's edge, and one with
-  a dot, a point or a comma beside it: an earlier version read "3.14" as "14"
-  and "1,2" as "12" in about 1 of 200 such badges.
+  whole numbers drawn in badges in ten typefaces at 9 to 15 px, 2,455 were
+  read right, 545 stayed a picture and none was read wrong; nearly all of
+  those left have two digits or more, which touch or are under 8 px tall.
+  Blurred and saved as JPEG they nearly all stay a picture. So do a number
+  that reaches its badge's edge, one with a point, a sign or a raised digit
+  ("3.14", "-7", "2⁵"), and most badges of one colour that stand within 4 px
+  of each other.
+- **A few badges can still give a wrong number**, where text-reader itself
+  misses them. With letters set 0.5 to 1.5 px closer than normal, a point or
+  a minus can melt into its digit: 16 of 900 such badges, "-4" as "4" among
+  them, and none at normal spacing. An underline or a strike through a number
+  was lost in 6 of 300. Cyrillic letters shaped like digits, such as "З" and
+  "б", were read as "3" and "6" in 40 of 300.
 - **An icon that shows characters can count as text.** Of 4,910 icons from
   Bootstrap Icons and Font Awesome drawn in badges, two did, and both
   show what was read: the eBay and Hips logos.
