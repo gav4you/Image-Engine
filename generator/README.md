@@ -193,7 +193,8 @@ drawing it in the same headless Chrome that scores the page.
    lies beneath it (`lift`), so the button's own colour is seen, and can be
    changed. Pictures with an area above 100 by 100
    pixels are left as they are, and so are most photos with a plain margin, but
-   some small round ones are made clear too and would fade on another colour.
+   a few small ones are made clear too and would fade on another colour. A
+   picture that lies over an earlier one also stays as it is.
    The page is then drawn with boxes and images and compared with the plate
    once more. A thin line that runs along a card, the edge of a photo beside
    one or a line that a box covers is still missing there. Each such place
@@ -651,6 +652,13 @@ images, and images cover a little less of the page (32.7% to 31.5% on the four
 designs). Most of the 28 boxes still wrong with touch-ups (19) are inside a
 picture. All these pages were used to
 find and tune the rules, so they are no holdout.
+
+A follow-up looked at the six boxes still wrong on the four designs and fixed
+four: 118 of 120 are right now, with and without touch-ups. The two left are
+white cards on white, whose edge is partly not there in the picture. On the
+other pages boxes, words and pictures stay the same, and the faults that can be
+seen go from 57 to 56, 43 to 44 and 58 to 58 (without touch-ups from 153 to
+153, 81 to 81 and 127 to 126).
 
 Teacher's hero photo stopped at y=306, but its soft lower edge runs under
 the row of tiles to y≈363, and the page colour showed there as a white band.

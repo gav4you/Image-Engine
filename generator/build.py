@@ -127,10 +127,12 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         def draw():
             return browser.render(emit.document(bg_css, roots, [], [], weights=[400], size=size))
         boxes_only, raster_boxes = segment.correct_edges(plate, roots, raster_boxes, draw)
+        before = [c.box for c in emit.walk(roots)]
         taken = segment.take_in_photos(plate, roots, raster_boxes)
-        if taken != raster_boxes:
+        if [c.box for c in emit.walk(roots)] != before:
             boxes_only, raster_boxes = segment.correct_edges(plate, roots, taken, draw)
-        rasters = [emit.Raster(b, Image.fromarray(segment.lift(plate, b, roots, boxes_only))) for b in raster_boxes]
+        rasters = [emit.Raster(b, Image.fromarray(picture))
+                   for b, picture in zip(raster_boxes, segment.lift_all(plate, raster_boxes, roots, boxes_only))]
         shown = browser.render(emit.document(bg_css, roots, rasters, [], weights=[400], size=size))
         extra = segment.touch_ups(plate, shown, roots, glyphs)
         extra = [emit.Raster(b, Image.fromarray(picture), holder=(c,), paint=segment.as_line(picture))

@@ -1211,6 +1211,8 @@ def outlined(plate, lab, zone=None, limit=6.5, min_area=300):
             continue                # part of an icon
         if fit < 0.96 and any(sum(abs(p - q) <= 3 for p, q in zip(box, b)) == 3 and overlap(box, b) < 0.75 for b, _, _ in shapes):
             continue                # one end of a switch, up to its knob
+        if reaches_past(plate, box, shapes):
+            continue
         around = flat_around(plate, box, mask) if size < 5000 else None
         if around is None and size < 5000:
             continue
@@ -1274,6 +1276,55 @@ def outlined(plate, lab, zone=None, limit=6.5, min_area=300):
     return found
 
 
+def reaches_past(plate, box, shapes, tol=3, step=10):
+    """Whether an outline runs past the side of a box that has the other three sides.
+
+    A faint line beside a field can close with the lines above and below it.
+    Between the field's side and that line lies what is around the field, open at
+    both ends. The head of a card in the colour of the page has lines around it.
+    """
+    for b, _, _ in shapes:
+        off = [abs(p - q) for p, q in zip(box, b)]
+        side = int(np.argmax(off))
+        if off[side] <= tol or sum(o <= tol for o in off) != 3 or overlap(box, b) < 0.75 or \
+                (box[side] < b[side]) != (side < 2):
+            continue
+        x0, y0, x1, y1 = box
+        if side % 2:
+            strip = (x0, min(box[side], b[side]), x1, max(box[side], b[side]))
+            past = (x0, 2 * box[side] - b[side], x1, box[side]) if side == 1 else (x0, box[side], x1, 2 * box[side] - b[side])
+        else:
+            strip = (min(box[side], b[side]), y0, max(box[side], b[side]), y1)
+            past = (2 * box[side] - b[side], y0, box[side], y1) if side == 0 else (box[side], y0, 2 * box[side] - b[side], y1)
+        parts = [plate[max(0, y0):max(0, y1), max(0, x0):max(0, x1)].reshape(-1, 3) for x0, y0, x1, y1 in (strip, past, b)]
+        own = [np.median(part, axis=0) if len(part) else None for part in parts]      # nothing is past the picture's edge
+        if own[1] is not None and np.abs(own[0] - own[1]).max() < step / 2 and np.abs(own[0] - own[2]).max() >= step \
+                and runs_on(plate, strip, side):
+            return True
+    return False
+
+
+def runs_on(plate, strip, side, step=3, reach=5):
+    """Whether what lies around runs on across both ends of a strip: no line or edge closes it there."""
+    x0, y0, x1, y1 = strip
+    if side % 2:
+        plate, (x0, y0, x1, y1) = plate.transpose(1, 0, 2), (y0, x0, y1, x1)
+    quarter = (x1 - x0) // 4
+    lines = plate[:, x0 + quarter:x1 - quarter].astype(np.float32)
+    inside = np.median(lines[y0:y1].reshape(-1, 3), axis=0)
+    return all(np.abs(np.median(lines[max(0, e - reach):e + reach], axis=1) - inside).max() < step for e in (y0, y1))
+
+
+def set_apart(plate, c, around, least=5, near=6):
+    """Whether a box inside another shows an edge of its own on every side."""
+    h, w = plate.shape[:2]
+    if any(abs(p - q) <= near for p, q in zip(c.box, around)) or min(c.box) < 3 or c.box[2] > w - 3 or c.box[3] > h - 3:
+        return False                # a part between two lines, from side to side
+    return all(max(np.abs(np.median(side_line(plate, c.box, side, -4), axis=0) -
+                          np.median(side_line(plate, c.box, side, d), axis=0)).max() for d in (1, 2)) >= least
+               for side in ("top", "bottom", "left", "right"))
+
+
 def add_outlined(plate, found, shapes, tol=8):
     """Boxes from outlines replace the components that are parts of them."""
     def part(c, s):
@@ -1283,7 +1334,7 @@ def add_outlined(plate, found, shapes, tol=8):
             return False
         cx, cy = (c.box[0] + c.box[2]) / 2, (c.box[1] + c.box[3]) / 2
         there = np.abs(np.array(c.fill.colour_at(cx, cy, c.box)) - s.fill.colour_at(cx, cy, s.box)).max()
-        return c.area >= 0.85 * s.area or there <= tol
+        return c.area >= 0.85 * s.area or there <= tol and not set_apart(plate, c, s.box)
     kept = [c for c in found if c.kind != "box" or not any(part(c, s) or halo(plate, c.box, s.box) for s in shapes)]
     return kept + shapes
 
@@ -1558,6 +1609,9 @@ def settle_box(plate, c, least=4):
             # box's. A line of another colour is a border or what lies around.
             move[side] = -2
             for d in range(-2, 2):
+                if np.abs(lines[d] - inside).max() <= 0.2 * np.abs(step).max():
+                    move[side] = d + 1          # its own colour, or nearly
+                    continue
                 share = float((lines[d] - inside) @ step / (step @ step))
                 if share > 0.9 or np.abs(lines[d] - inside - share * step).max() > max(3, 0.08 * np.abs(step).max()):
                     break
@@ -2114,12 +2168,18 @@ def drop_inside_rasters(roots, raster_boxes, share=0.05, small=3000, vague=12000
         x0, y0, x1, y1 = c.box
         return r[0] <= x0 and r[1] <= y0 and x1 <= r[2] and y1 <= r[3]
 
+    def over(card, r):
+        """A card on a picture can reach past its edge, but doesn't hold it. A region is a part of the photo itself."""
+        x0, y0, x1, y1 = card.box
+        shared = max(0, min(x1, r[2]) - max(x0, r[0])) * max(0, min(y1, r[3]) - max(y0, r[1]))
+        return inside(card, r) or card.kind == "box" and shared < 0.5 * (r[2] - r[0]) * (r[3] - r[1])
+
     out = []
     stack = [(c, None) for c in roots]
     while stack:
         c, card = stack.pop()
         if all(not inside(c, r) or c.area >= min(small if c.traced else vague, share * (r[2] - r[0]) * (r[3] - r[1]))
-               or (card is not None and inside(card, r)) for r in raster_boxes):
+               or (card is not None and over(card, r)) for r in raster_boxes):
             out.append(c)
             card = c
         stack.extend((ch, card) for ch in c.children)
@@ -2142,8 +2202,16 @@ def take_in_photos(plate, roots, raster_boxes, off=6, least=24):
         for k in c.children:
             visit(k)
         x0, y0, x1, y1 = c.box
-        if c.kind != "box" or c.border or min(x1 - x0, y1 - y0) < least or min(c.radius[:2]) > 2:
+        if c.kind != "box" or c.border or min(x1 - x0, y1 - y0) < least:
             return
+        def like(x, at):
+            return np.abs(plate[y0 + 1, x].astype(np.int16) - c.fill.colour_at(at, y0 + 1, c.box)).max() <= 4
+
+        # A top corner in the card's colour isn't round, unless the page beside it has that colour too.
+        own = [like(x, x) and not like(min(max(beside, 0), plate.shape[1] - 1), x)
+               for x, beside in ((x0 + 2, x0 - 2), (x1 - 3, x1 + 1))]
+        if min(c.radius[:2]) > 2 and (min(c.radius[:2]) < 8 or not any(own)):
+            return                          # round at its top, so it begins there
         frame = c.parent.box if c.parent else (0, 0, plate.shape[1], plate.shape[0])
         if x0 <= frame[0] + 1 and x1 >= frame[2] - 1:
             return                          # a strip across the page, such as a footer
@@ -2529,10 +2597,23 @@ def lift(plate, box, roots, beneath, same=12, share=0.15, loose=3, largest=100 *
     least = (np.maximum(np.abs(off) - loose, 0) / np.maximum(np.where(off > 0, 255 - under, under), 1)).max(axis=2)
     alpha = np.ceil(255 * np.minimum(least / np.percentile(least[far > same], 90), 1))
     deep = cv2.erode((far > same).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
-    if (deep & (alpha < 200)).sum() > 0.4 * (far > same).sum():
+    if (deep & (alpha < 200)).sum() > (0.4 if deep.size < 2500 else 0.3) * (far > same).sum():
         return picture                  # a photo with a margin: it has no colour of its own
     colour = under + off * (255 / np.maximum(alpha, 1))[..., None]
     return np.dstack([np.clip(np.rint(colour), 0, 255), alpha]).astype(np.uint8)
+
+
+def lift_all(plate, boxes, roots, beneath):
+    """The pictures in some boxes. One that lies over an earlier one of the same box stays whole:
+    see-through, it would mix with that one and not with the box. A pixel or two don't matter."""
+    out = []
+    held = [holder(roots, b) for b in boxes]
+    for i, (box, c) in enumerate(zip(boxes, held)):
+        x0, y0, x1, y1 = box
+        over = any(o is c and min(x1, b[2]) > max(x0, b[0]) + 2 and min(y1, b[3]) > max(y0, b[1]) + 2
+                   for b, o in zip(boxes[:i], held))
+        out.append(cut_out(plate, box, roots) if over else lift(plate, box, roots, beneath))
+    return out
 
 
 def cut_out(plate, box, roots):
