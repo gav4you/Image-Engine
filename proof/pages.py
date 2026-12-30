@@ -86,7 +86,7 @@ def manifest():
 REDRAW = """() => {
   for (const chart of Object.values(window.Chart?.instances || {})) {
     for (const scale of Object.values(chart.scales || {})) {
-      if (scale._longestTextCache) scale._longestTextCache = {};
+      for (const k of ['_longestTextCache', 'longestTextCache']) if (scale[k]) scale[k] = {};
     }
     chart.update('none');
   }
@@ -200,7 +200,7 @@ def capture(browser, package, path, size):
 def design(browser, name, *where, final=False):
     """capture(), again when it isn't the design that the published scores were made with."""
     want = None if final else known_designs().get(name)
-    for _ in range(3):
+    for _ in range(6):
         found, missing = capture(browser, *where)
         if want is None or same_design(want, outline(found["frame"])):
             break

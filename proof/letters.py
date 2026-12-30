@@ -62,19 +62,32 @@ def spans(word, other=None):
     return None
 
 
+def places(m, a, b, reach=2):
+    """The letter that should stand between a and b, cut out in a few ways nearby: (shapes, clean).
+
+    clean tells which cuts go through the least ink: a cut through an "o" leaves a "c".
+    """
+    w = m.shape[1] - 2                         # ink() adds a pixel on each side
+    rows = np.pad(m.sum(axis=0), 1)
+    cuts = []
+    for left in range(-reach, reach + 1):
+        for right in range(-reach, reach + 1):
+            x0, x1 = max(0, round(1 + a * w) + left), min(w + 2, round(1 + b * w) + right)
+            if x1 - x0 >= max(2, 0.8 * (b - a) * w):
+                through = min(rows[x0], rows[x0 + 1]) + min(rows[x1], rows[x1 + 1])
+                cuts.append((through, x0, x1))
+    least = min(cuts, default=(0,))[0]
+    out = [(s, through <= least + 0.03 * m.shape[0]) for through, x0, x1 in cuts if (s := shape(m[:, x0:x1])) is not None]
+    return [s for s, _ in out], np.array([c for _, c in out], bool)
+
+
 def cut(frame, word, parts):
-    """{position: (letter, shape)} for the letters and digits of a word."""
+    """{position: (letter, shapes)} for the letters and digits of a word."""
     m = ink(frame, word["box"]) if parts else None
     if m is None:
         return {}
-    w = m.shape[1] - 2                         # ink() adds a pixel on each side
-    found = {}
-    for i, (c, (a, b)) in enumerate(zip(word["text"], parts)):
-        if c in KIND:
-            s = shape(m[:, max(0, round(1 + a * w)):max(0, round(1 + b * w))])
-            if s is not None:
-                found[i] = c, s
-    return found
+    found = {i: (c, *places(m, a, b, 1)) for i, (c, (a, b)) in enumerate(zip(word["text"], parts)) if c in KIND}
+    return {i: v for i, v in found.items() if v[2].any()}
 
 
 GAMMA = np.linspace(0.6, 1.6, 9, dtype=np.float32)
@@ -120,8 +133,8 @@ class Known:
     def __init__(self, truth, page_words=()):
         own = {}
         for word, twin in page_words:
-            for c, s in cut(truth["frame"], word, spans(word, twin)).values():
-                own.setdefault(c, []).append(s)
+            for c, shapes, clean in cut(truth["frame"], word, spans(word, twin)).values():
+                own.setdefault(c, []).append(shapes[np.nonzero(clean)[0][clean.sum() // 2]])
         self.all = plain_letters() + [(c, s) for c, many in own.items()
                                       for s in many[::max(1, len(many) // OWN)][:OWN]]
         self.names = np.array([c for c, _ in self.all])
@@ -130,28 +143,12 @@ class Known:
         flat = np.stack([s.ravel() for _, s in self.all])
         self.flat = flat / np.linalg.norm(flat, axis=1, keepdims=True)
 
-    def nearest(self, shapes, c, look=8):
-        """The nearest example of c and of any other letter, each as (distance, letter)."""
+    def nearest(self, shapes, wanted, look=8):
+        """The nearest of the wanted examples, as (distance, letter)."""
         s = np.stack([x.ravel() for x in shapes])
         near = (self.flat @ (s / np.linalg.norm(s, axis=1, keepdims=True)).T).max(axis=1)
-        same = self.kinds == KIND[c]
-        best = []
-        for wanted in (same, ~same & (self.digit == c.isdigit())):
-            order = np.argsort(np.where(wanted, -near, 2))[:min(look, wanted.sum())]
-            best.append(min((apart(shapes, self.all[k][1]).min(), self.all[k][0]) for k in order))
-        return best
-
-
-def places(m, a, b):
-    """The letter of the page that should stand between a and b, cut in a few places nearby."""
-    w = m.shape[1] - 2
-    for left in range(-2, 3):
-        for right in range(-2, 3):
-            x0, x1 = max(0, round(1 + a * w) + left), min(w + 2, round(1 + b * w) + right)
-            if x1 - x0 >= max(2, 0.8 * (b - a) * w):      # half a digit looks like a 1
-                s = shape(m[:, x0:x1])
-                if s is not None:
-                    yield s
+        order = np.argsort(np.where(wanted, -near, 2))[:min(look, wanted.sum())]
+        return min((apart(shapes, self.all[k][1]).min(), self.all[k][0]) for k in order)
 
 
 def wrong(truth, page, t, p, known):
@@ -161,14 +158,16 @@ def wrong(truth, page, t, p, known):
     m = ink(page["frame"], p["box"]) if was else None
     if m is None:
         return ""
-    for i, (c, original) in sorted(was.items()):
-        shapes = list(places(m, *(spans(p) or parts)[i]))
-        if not shapes:
+    for i, (c, original, _) in sorted(was.items()):
+        shapes, clean = places(m, *(spans(p) or parts)[i])
+        if not clean.any():
             continue
-        own = apart(shapes, original).min()
+        own = min(apart(shapes, s).min() for s in original)
         if own < SAME:
             continue
-        (like, _), (far, other) = known.nearest(shapes, c)
+        same = known.kinds == KIND[c]
+        like, _ = known.nearest(shapes, same)
+        far, other = known.nearest([s for s, ok in zip(shapes, clean) if ok], ~same & (known.digit == c.isdigit()))
         if far < CLEARLY * min(own, like):
             return f"{c} like {other}"
     return ""

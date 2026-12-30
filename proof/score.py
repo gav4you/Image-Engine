@@ -18,7 +18,8 @@ boxes     split       several pieces cover it
           picture     it looks right, but it is no box of its own: it can't be used or restyled
           lost        it is gone, or it looks different
 pictures  damaged     a photo, drawing, icon or emoji looks different
-page      blemish     any other patch that looks different, such as a stripe or a gap
+page      blemish     any other patch that looks different, such as a stripe or a gap;
+                      several along one box's outline or in one picture are one
 
 A thing counts once, with its worst fault. `seen` says whether a person would notice
 it in the page. The others look right but are built wrong, such as a word that is only
@@ -328,6 +329,28 @@ def largest(bad, corner, shape):
     return out
 
 
+def gather(blemishes, truth):
+    """One blemish for all that touch the outline of one box, or lie in one picture.
+
+    Four corners that are too round, or a line lost on each side of a field, are one mistake.
+    """
+    things = [(area(q["box"]), whole(q["box"], truth["size"], 5), edge)
+              for k, edge in (("boxes", True), ("pictures", False)) for q in truth[k]]
+    groups = {}
+    for i, (b, pixels) in enumerate(blemishes):
+        key = ("alone", i)
+        for size, box, edge in sorted(things):
+            x0, y0, x1, y1 = box
+            inner = (x0 + 17, y0 + 17, x1 - 17, y1 - 17)
+            if overlap(b, box) >= 0.9 * area(b) and not (edge and overlap(b, inner) > 0.3 * area(b)):
+                key = box
+                break
+        groups.setdefault(key, []).append((b, pixels))
+    for group in groups.values():
+        yield (min(b[0] for b, _ in group), min(b[1] for b, _ in group),
+               max(b[2] for b, _ in group), max(b[3] for b, _ in group)), sum(p for _, p in group)
+
+
 def compare(truth, page):
     size = truth["size"]
     if tuple(size) != tuple(page["size"]):
@@ -409,11 +432,13 @@ def compare(truth, page):
     rest = visible(truth["frame"], page["frame"], done) & ~done
     near = cv2.morphologyEx(rest.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(near)
+    found_here = []
     for k in range(1, n):
-        x, y, w, h = stats[k, :4]
+        x, y, w, h = (int(v) for v in stats[k, :4])
         real = int((rest[y:y + h, x:x + w] & (lab[y:y + h, x:x + w] == k)).sum())
         if real >= SMALLEST:
-            faults.append(fault("page", "blemish", (x, y, x + w, y + h), f"{real} px"))
+            found_here.append(((x, y, x + w, y + h), real))
+    faults += [fault("page", "blemish", b, f"{pixels} px") for b, pixels in gather(found_here, truth)]
     out["blemishes"] = sum(f["group"] == "page" for f in faults)
     out["visible_share"] = round(float(seen.mean()), 4)
     out["faults"] = faults

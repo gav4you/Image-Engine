@@ -118,6 +118,12 @@ class PlantedFaults(unittest.TestCase):
                     w["text"] = "12%"              # the code is right, only the drawing isn't
             self.assertIn("digit", [f["kind"] for f in score.compare(self.truth, page)["faults"]], wrong)
 
+    def test_marks_round_one_box_are_one_blemish(self):
+        corners = "".join(f'<i style="left:{x}px;top:{y}px;width:9px;height:9px;background:#e11d48"></i>'
+                          for x in (42, 409) for y in (102, 329))
+        faults = [f for f in self.faults(add(corners)) if f["group"] == "page"]
+        self.assertEqual(len(faults), 1)
+
     def test_letter_drawn_like_another(self):
         for right, wrong in (("Weekly", "Wookly"), ("Progress", "Progross"), ("Continue", "Continuc"),
                              ("lessons", "lossons"), ("last", "lost"), ("than", "thon")):

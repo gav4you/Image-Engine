@@ -37,7 +37,8 @@ other patch of the page may look different. Each fault says whether it can be **
 The rest look right but are built wrong, such as a word that is only part of an image.
 
 Faults don't hide each other: where a box is lost, a blemish inside it still counts, and so
-does a second damaged place in a photo. A page whose build crashed counts as all wrong, and a
+does a second damaged place in a photo. Several marks along the outline of one box, or in
+one picture, are one blemish. A page whose build crashed counts as all wrong, and a
 summary says which pages are missing.
 
 ## Practice pages and final pages
@@ -87,10 +88,9 @@ inside charts and hints that the design hides were counted as faults of the page
 - The limits for "looks different" were set by eye by one judge, on practice pages. Of the
   words marked "drawn", about half look damaged at full size and half only uneven.
 - A letter or digit drawn like another one is looked for by its shape (`letters.py`). In
-  trials with single swaps in three typefaces, 12 to 28 pixels high, it finds nearly all. It
-  doesn't find letters that melt together ("burn" as "bum", "Team" as "Tearn"), O for 0, I
-  for l, or capitals for small letters of the same shape, and it misses more in small text.
-  Where letters are crowded it now and then marks one that is fine.
+  trials with 20 single swaps in three typefaces, 12 to 28 pixels high, it finds 95%, and 15
+  of 20 in the worst case, small serif letters. It doesn't find letters that melt together ("burn" as "bum", "Team" as "Tearn"), O for 0, I
+  for l, or capitals for small letters of the same shape. Where letters are crowded it now and then marks one that is fine.
 - A thin line through a word (2 pixels) is missed; a thicker one is found.
 - A word that is evenly bolder or thinner than in the design is not a fault yet.
 - Only the first screen of each page is used, in six sizes from phone to desktop.
