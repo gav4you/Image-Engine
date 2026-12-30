@@ -79,8 +79,9 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         glyphs = ocr.glyph_mask(words, source.shape)
         timings["verify"] = time.time() - t0 - sum(timings.values())
 
-        plate = segment.make_plate(source, glyphs)
-        roots, background, _ = segment.analyze_plate(plate, glyphs)
+        sides = segment.sides_beside(source, glyphs)
+        plate = segment.make_plate(source, glyphs, sides)
+        roots, background, _ = segment.analyze_plate(plate, glyphs, sides)
         bg_css = background.css() if background else "#ffffff"
         timings["segment"] = time.time() - t0 - sum(timings.values())
 
@@ -117,7 +118,10 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         if grown != list(raster_boxes):
             raster_boxes = segment.merge_boxes(grown, gap=0, owner=owner)
             roots = segment.drop_inside_rasters(roots, raster_boxes)
-        rasters = [emit.Raster(b, Image.fromarray(segment.cut_out(plate, b, roots))) for b in raster_boxes]
+        raster_boxes = segment.take_in_photos(plate, roots, raster_boxes)
+        boxes_only = segment.correct_edges(plate, roots, raster_boxes, lambda: browser.render(
+            emit.document(bg_css, roots, [], [], weights=[400], size=size)))
+        rasters = [emit.Raster(b, Image.fromarray(segment.lift(plate, b, roots, boxes_only))) for b in raster_boxes]
         shown = browser.render(emit.document(bg_css, roots, rasters, [], weights=[400], size=size))
         extra = segment.touch_ups(plate, shown, roots, glyphs)
         extra = [emit.Raster(b, Image.fromarray(picture), holder=(c,), paint=segment.as_line(picture))

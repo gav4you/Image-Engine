@@ -581,6 +581,188 @@ class BoxTests(unittest.TestCase):
         inside = segment.cut_out(img, (600, 300, 760, 350), [card])
         self.assertTrue(np.array_equal(inside, img[300:350, 600:760]))      # its holder is no hole
 
+    def correct(self, img, *boxes, rasters=(), page=(250, 250, 250), hides=()):
+        def render():
+            shown = canvas(page)
+            for c in boxes:
+                x0, y0, x1, y1 = c.box
+                left, up, right, down = ((c.sides.get(s) or c.border or (0,))[0] for s in segment.SIDES)
+                colour = {s: (c.sides.get(s) or c.border or (0, 0))[1] for s in segment.SIDES}
+                shown[y0:y1, x0:x1] = c.fill.color
+                shown[y0:y0 + up, x0:x1], shown[y1 - down:y1, x0:x1] = colour["top"], colour["bottom"]
+                shown[y0:y1, x0:x0 + left], shown[y0:y1, x1 - right:x1] = colour["left"], colour["right"]
+                if "bottom" in c.inset:
+                    shown[y1 - down - 1, x0:x1] = c.inset["bottom"]
+            for x0, y0, x1, y1 in hides:                # something the engine doesn't expect
+                shown[y0:y1, x0:x1] = page
+            return shown
+        shown = segment.correct_edges(img, list(boxes), list(rasters), render)
+        self.assertTrue(np.array_equal(shown, render()))
+
+    def test_a_soft_edge_is_a_line_of_its_own_colour(self):
+        img = canvas((250, 250, 250))
+        img[200:260, 300:500] = 20                      # a button whose edges are softer than a box's
+        img[200, 300:500] = 120
+        img[260, 300:500], img[259, 300:500] = 150, 60
+        button = segment.Container((300, 200, 500, 260), segment.Fill("solid", (20, 20, 20)))
+        self.correct(img, button)
+        self.assertEqual(button.box, (300, 200, 500, 261))
+        self.assertEqual(button.sides, {"top": (1, (120.0,) * 3), "bottom": (1, (150.0,) * 3)})
+        self.assertEqual(button.inset, {"bottom": (60.0,) * 3})
+        self.assertIn("box-shadow:inset 0 -1px #3c3c3c",
+                      emit.document("#fafafa", [button], [], [], weights=[400], size=(1536, 864)))
+
+    def test_a_side_that_is_off_by_a_pixel_moves(self):
+        for start in (248, 250):                        # beside the sidebar, a picture that is right
+            img = canvas((250, 250, 250))
+            img[:, :250] = 20
+            img[100:150, start:] = 90
+            side = segment.Container((0, 0, 248, 864), segment.Fill("solid", (20, 20, 20)), kind="region")
+            self.correct(img, side, rasters=[(start, 100, 1536, 150)])
+            self.assertEqual((side.box, side.sides, side.inset), ((0, 0, 250, 864), {}, {}))
+        img[:, 246:250], img[100:500, 246:] = 250, 90   # too wide, on a picture
+        side.box = (0, 0, 248, 864)
+        self.correct(img, side, rasters=[(200, 100, 1536, 500)])
+        self.assertEqual((side.box, side.sides, side.inset), ((0, 0, 246, 864), {}, {}))
+
+    def test_an_edge_that_is_right_or_uneven_stays(self):
+        img = canvas((250, 250, 250))
+        img[200:260, 300:500] = 20
+        img[200, 300:380] = 120                         # less than half of the side
+        img[259, 300:440] = 120                         # and a line that most of the side has
+        button = segment.Container((300, 200, 500, 260), segment.Fill("solid", (20, 20, 20)))
+        self.correct(img, button)
+        self.assertEqual((button.box, button.sides), ((300, 200, 500, 260), {}))
+
+    def test_a_border_takes_the_colour_of_each_side(self):
+        img = canvas((250, 250, 250))
+        img[200:260, 300:500] = 200
+        img[201:259, 301:499] = 250
+        img[200, 300:500] = 160
+        field = segment.Container((300, 200, 500, 260), segment.Fill("solid", (250, 250, 250)), border=(1, (200, 200, 200)))
+        self.correct(img, field)
+        self.assertEqual((field.box, field.sides), ((300, 200, 500, 260), {"top": (1, (160.0,) * 3)}))
+
+    def test_a_correction_that_does_not_help_is_undone(self):
+        img = canvas((250, 250, 250))
+        img[200:262, 300:502] = 20
+        button = segment.Container((300, 200, 500, 260), segment.Fill("solid", (20, 20, 20)))
+        self.correct(img, button, hides=[(500, 0, 510, 864)])
+        self.assertEqual((button.box, button.sides), ((300, 200, 500, 262), {}))
+
+    def test_a_card_takes_in_the_photo_at_its_top(self):
+        for round_top in (True, False):
+            img = canvas((246, 248, 251))
+            paint_round_rect(img, (445, 664, 590, 825), 12, (255, 255, 255))
+            photo = np.random.default_rng(0).integers(0, 200, (75, 145, 3), np.uint8)
+            top = segment.round_rect_mask(75, 145, (12, 12, 0, 0) if round_top else (0,) * 4)
+            img[664:739, 445:590][top] = photo[top]
+            section = segment.Container((268, 610, 759, 842), segment.Fill("solid", (246, 248, 251)))
+            card = segment.Container((445, 739, 590, 825), segment.Fill("solid", (255, 255, 255)), (0, 0, 12, 12), parent=section)
+            other = segment.Container((620, 739, 700, 825), segment.Fill("solid", (255, 255, 255)), (12,) * 4, parent=section)
+            section.children = [card, other]
+            rasters = segment.take_in_photos(img, [section], [(440, 662, 593, 739), (610, 600, 720, 700)])
+            self.assertEqual(rasters, [(445, 664, 590, 739), (610, 600, 720, 700)])
+            self.assertEqual((card.box, card.radius), ((445, 664, 590, 825), (12 * round_top, 12 * round_top, 12, 12)))
+            self.assertEqual(other.box, (620, 739, 700, 825))
+            card.box, card.radius = (445, 739, 590, 825), (12,) * 4    # its own top is there: no part of a card
+            segment.take_in_photos(img, [section], [(440, 662, 593, 739)])
+            self.assertEqual(card.box, (445, 739, 590, 825))
+
+    def test_small_tiles_badges_and_rings_are_boxes(self):
+        big = canvas((255, 255, 255), size=(3456, 6144))
+        def disc(x, y, r, colour):
+            cv2.circle(big, (4 * x, 4 * y), 4 * r, colour, -1)
+        paint_round_rect(big, (400, 400, 484, 484), 16, (120, 40, 210))        # a tile with an icon, 21 px wide
+        paint_round_rect(big, (424, 424, 456, 460), 2, (255, 255, 255))
+        big[432:436, 428:450] = big[444:448, 428:444] = (120, 40, 210)
+        disc(312, 112, 15, (232, 248, 245))                                    # a ring in the colour of the page
+        disc(312, 112, 12, (24, 188, 156))
+        disc(312, 112, 10, (255, 255, 255))
+        img = cv2.resize(big, (1536, 864), interpolation=cv2.INTER_AREA)
+        found, _ = self.analyze(img)
+        self.assertBox(found, (100, 100, 121, 121), tol=1)
+        ring = self.assertBox(found, (300, 100, 324, 124), tol=1)
+        self.assertLess(np.abs(np.array(ring.border[1]) - (24, 188, 156)).max(), 40)
+
+    def test_the_knob_of_a_switch_does_not_cut_it_in_two(self):
+        big = canvas((255, 255, 255), size=(3456, 6144))
+        for y in (489, 585):
+            paint_round_rect(big, (4 * 314, 4 * y, 4 * 354, 4 * y + 80), 40, (58, 65, 111))
+            paint_round_rect(big, (4 * 315, 4 * y + 4, 4 * 353, 4 * y + 76), 36, (68, 75, 118))
+            shade = np.zeros(big.shape[:2], np.float32)     # of the knob
+            cv2.circle(shade, (4 * 343, 4 * y + 60), 30, 0.25, -1)
+            shade = cv2.GaussianBlur(shade[4 * y - 80:4 * y + 200, 1200:1500], (0, 0), 14)[..., None]
+            big[4 * y - 80:4 * y + 200, 1200:1500] = big[4 * y - 80:4 * y + 200, 1200:1500] * (1 - shade)
+            cv2.circle(big, (4 * 343 + 2, 4 * y + 40), 33, (255, 255, 255), -1)
+        found, _ = self.analyze(cv2.resize(big, (1536, 864), interpolation=cv2.INTER_AREA))
+        self.assertBox(found, (314, 489, 354, 509), tol=1)
+        self.assertFalse([c.box for c in found if 16 < c.box[2] - c.box[0] < 36])
+
+    def test_text_close_to_the_outline_of_a_badge(self):
+        img = canvas((0, 18, 45))
+        cv2.circle(img, (212, 212), 12, (185, 208, 250), -1, cv2.LINE_AA)
+        glyphs = np.zeros(img.shape[:2], bool)
+        glyphs[206:219, 208:217] = True
+        glyphs[204, 203] = True                          # a stain near the outline
+        found, _ = self.analyze(img, glyphs)
+        self.assertBox(found, (200, 200, 225, 225), tol=1)
+
+    def test_two_buttons_side_by_side_stay_two(self):
+        img = canvas((245, 247, 251))
+        for x0, x1 in ((727, 781), (787, 889)):
+            paint_round_rect(img, (x0 - 1, 81, x1 + 1, 116), 7, (241, 243, 247))
+            paint_round_rect(img, (x0, 81, x1, 113), 6, (230, 231, 235))
+            paint_round_rect(img, (x0 + 1, 82, x1 - 1, 112), 5, (255, 255, 255))
+        found, _ = self.analyze(img)
+        self.assertBox(found, (727, 81, 781, 113), tol=1)
+        self.assertBox(found, (787, 81, 889, 113), tol=1)
+        self.assertFalse(self.near(found, (727, 81, 889, 113)))
+
+    def test_a_word_that_touches_a_box_leaves_its_side_whole(self):
+        for right in (301, 460):                         # a line, or a filled button
+            img = canvas((250, 250, 250))
+            img[200:260, 300:right] = (40, 60, 200)
+            clean = img.copy()
+            glyphs = np.zeros(img.shape[:2], bool)
+            for x in (270, 278, 286, 294):               # "nnll", the last letter against the side
+                glyphs[222:238, x:x + 3] = True
+            glyphs[228:231, 294:301] = True
+            img[glyphs] = (40, 60, 200)
+            glyphs[215:245, 299:301] = True              # the reader took part of the side as well
+            sides = segment.sides_beside(img, glyphs)
+            self.assertTrue(sides[205:255, 300].all())
+            self.assertFalse(sides[:, 260:298].any())
+            plate = segment.make_plate(img, glyphs, sides)
+            np.testing.assert_allclose(plate[200:260, 300:460], clean[200:260, 300:460], atol=30)
+            np.testing.assert_array_equal(plate[200:260, 300], clean[200:260, 300])
+            self.assertFalse((segment.text_zone(glyphs, sides=sides) & sides).any())
+
+    def test_an_icon_is_lifted_off_its_button(self):
+        """Its picture is see-through around it, and on the button it looks as in the design."""
+        img = canvas((250, 250, 252))
+        paint_round_rect(img, (100, 100, 160, 160), 30, (228, 236, 252))
+        cv2.circle(img, (130, 130), 9, (24, 82, 214), 3, cv2.LINE_AA)
+        img[104:156, 120:140] += np.random.default_rng(0).integers(0, 3, (52, 20, 3), np.uint8)
+        button = segment.Container((100, 100, 160, 160), segment.Fill("solid", (228, 236, 252)), (30,) * 4)
+        box = (112, 112, 148, 148)
+        beneath = np.full(img.shape, (228, 236, 252), np.uint8)
+        icon = segment.lift(img, box, [button], beneath)
+        self.assertEqual(icon.shape, (36, 36, 4))
+        alpha = icon[..., 3:] / 255
+        self.assertGreater((alpha < 0.05).mean(), 0.6)
+        self.assertGreater(alpha.max(), 0.95)
+        seen = icon[..., :3] * alpha + beneath[112:148, 112:148] * (1 - alpha)
+        self.assertLess(np.abs(seen - img[112:148, 112:148]).max(), 5)
+
+    def test_a_photo_or_a_picture_under_a_button_is_not_lifted(self):
+        img = canvas((255, 255, 255))
+        img[100:300, 100:400] = np.random.default_rng(0).integers(0, 200, (200, 300, 3))
+        self.assertEqual(segment.lift(img, (100, 100, 400, 300), [], canvas((255, 255, 255))).shape[2], 3)
+        img[100:200, 100:400] = 255
+        button = segment.Container((150, 240, 250, 280), segment.Fill("solid", (0, 90, 200)))
+        self.assertEqual(segment.lift(img, (100, 100, 400, 300), [button], canvas((255, 255, 255))).shape[2], 3)
+
     def test_an_icon_does_not_grow_to_fill_its_button(self):
         button = segment.Container((100, 100, 140, 122), segment.Fill("solid", (30, 30, 30)))
         wrong = np.zeros((864, 1536), bool)
@@ -1211,6 +1393,17 @@ class NudgeWordsTests(unittest.TestCase):
 
 
 class GlyphMaskTests(unittest.TestCase):
+    def test_the_side_of_a_box_beside_a_word_is_no_letter(self):
+        """Taken for ink, it would be taken out of the picture, and the box would have a hole."""
+        for right in (126, 260):                         # a field's border, or a filled button
+            img = canvas((250, 250, 250))
+            for x in (100, 110, 120):                    # "lll"
+                img[104:118, x:x + 3] = (40, 60, 200)
+            img[90:132, 125:right] = (40, 60, 200)
+            mask = ocr.measure(ocr.Word("lll", 90.0, (100, 104, 123, 118), "test"), img)
+            self.assertFalse(mask[:, 124:].any())
+            self.assertTrue(mask[104:118, 100:103].all() and mask[104:118, 120:123].all())
+
     def test_glyph_mask_takes_whole_glyphs_the_box_holds(self):
         img = canvas((255, 255, 255), (40, 80))
         img[10:20, 10:30] = (30, 30, 30)       # the word, its OCR box ending at the baseline
@@ -1332,6 +1525,13 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual(ocr.snap_word(img, box, [], 3)[0], (40, 20, 60, 34))
         img[:, 70:71] = 225                    # a pale divider beside the word
         self.assertEqual(ocr.snap_word(img, box, [], 3)[0], (40, 20, 60, 34))
+
+    def test_the_side_of_a_field_beside_a_word_is_not_its_ink(self):
+        img = canvas((255, 255, 255))
+        for x in (100, 110, 120):
+            img[104:118, x:x + 3] = (40, 60, 200)
+        img[96:126, 128] = (40, 60, 200)
+        self.assertEqual(ocr.snap(img, (98, 101, 126, 121), reach=6), (100, 104, 123, 118))
 
     def test_an_ornament_under_a_heading_is_not_its_ink(self):
         img = canvas((0, 0, 0), (200, 400))
