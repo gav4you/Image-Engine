@@ -754,38 +754,52 @@ text-reader is also slower: 22–36 s a page on two threads, against
 Measured 2026-12-30 with `proof/`, which looks at every word of the built
 page: it must be live text with the right letters, in its place and drawn
 like the design's. All columns are read with text-reader. "First" is d577861,
-"boxes" adds the boxes from edges, "now" adds the letters of each line.
+"boxes" adds the boxes from edges, "letters" the letters of each line and the
+touch-ups (08d9b2e), "now" the marks between words and the second look at
+badges.
 
-| Pages | First | Boxes | Now |
-|---|---|---|---|
-| 29 practice pages from open-source templates | 1863 of 1949 (95.6%) | 1877 (96.3%) | **1886 (96.8%)** |
-| 7 bourbon-shop pages with serif lettering | 1094 of 1137 (96.2%) | 1096 (96.4%) | **1100 (96.7%)** |
-| 4 dashboard designs | 760 of 783 (97.1%) | **761 (97.2%)** | 759 (96.9%) |
+| Pages | First | Boxes | Letters | Now |
+|---|---|---|---|---|
+| 29 practice pages from open-source templates | 1863 of 1949 (95.6%) | 1877 (96.3%) | 1886 (96.8%) | **1912 (98.1%)** |
+| 7 bourbon-shop pages with serif lettering | 1094 of 1137 (96.2%) | 1096 (96.4%) | **1102 (96.9%)** | 1101 (96.8%) |
+| 4 dashboard designs | 760 of 783 (97.1%) | 761 (97.2%) | 759 (96.9%) | **769 (98.2%)** |
 
 The "boxes" column was scored just before that change's last small edit.
-The words still wrong now, by what is wrong with them:
+The words still wrong, by what is wrong with them, before the last step and
+now:
 
 | Fault | Practice | Bourbon shops | Dashboards |
 |---|---|---|---|
-| Left in the picture | 29 | 7 | 13 |
-| Drawn badly | 16 | 16 | 3 |
-| Moved | 7 | 9 | 2 |
-| Missing | 7 | 1 | 0 |
-| Misread | 2 | 4 | 4 |
-| Another letter's shape | 0 | 0 | 2 |
-| Wrong colour | 2 | 0 | 0 |
-| *An icon read as text* | 3 | 0 | 0 |
-| *On the page but not in the design* | 15 | 17 | 1 |
+| Left in the picture | 34 → 10 | 7 → 9 | 13 → 1 |
+| Drawn badly | 15 → 16 | 14 → 15 | 3 → 2 |
+| Moved | 7 → 7 | 9 → 9 | 2 → 2 |
+| Missing | 2 → 2 | 1 → 1 | 0 → 0 |
+| Misread | 2 → 2 | 4 → 2 | 4 → 5 |
+| Another letter's shape | 0 → 0 | 0 → 0 | 2 → 3 |
+| Wrong colour | 3 → 2 | 0 → 0 | 0 → 1 |
+| *An icon read as text* | 3 → 1 | 0 → 0 | 0 → 0 |
+| *On the page but not in the design* | 12 → 9 | 17 → 9 | 1 → 1 |
 
-The last two rows are not part of the word counts above it.
+The last two rows are not part of the word counts above it. Most of what the
+last step won are marks such as "•" and "›", which count as words here, and
+not words of letters. Six of the ten practice "pictures" are "·" that are
+live text on the page: this version of the score takes text of fewer than 4
+pixels for none.
 
-Against the "boxes" column seven pages lost words: gentelella-chartjs,
-one-page-wonder-index, personal-projects, soft-ui-dashboard-billing,
-ef-acquire and Rabbi one each, and Teacher two. The score forgives letters that are only slightly uneven, so
-most of what this step changed shows in the mean error and not in the words.
-It fell on 38 of the 40 pages, and rose on one-page-wonder-index (0.66 to
-0.75) and resume-index (0.47 to 0.50), where a right "g" and "O" in large
-headings were doubted and drawn plainly.
+What the last step cost: on the bourbon-shop page 7s-shepherds the "J" of
+"JOURNEY" now runs into the "O": the traced "J" passed the check of its shape
+before and doesn't now, and the plain one is wider. Two Hebrew names that read "77" and "717" there are pictures again,
+which is why that column has two more. On Staff, which was not used to set
+anything, one "·" became "•", which counts as misread. Four other misreadings on
+the dashboards and both on the bourbon-shop pages are long dashes that the
+page has right and the score compares with "-". Faults a person can see went
+from 65 to 58, 66 to 57 and 39 to 41; without touch-ups from 177 to 165, 141
+to 132 and 104 to 106. The dashboards' rise is a mark that is now text in
+slightly the wrong colour or shape and was a picture before.
+
+The letters of each line lowered the mean error on 38 of the 40 pages. It
+rose on one-page-wonder-index (0.66 to 0.75) and resume-index (0.47 to 0.50),
+where a right "g" and "O" in large headings were doubted and drawn plainly.
 These pages were used to find and tune the fixes, so they don't show how
 the generator does on designs it has never seen. Seven more pages of the
 bourbon shops, and 30 of the templates, are kept unseen for that.
