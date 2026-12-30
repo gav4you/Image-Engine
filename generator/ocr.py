@@ -173,7 +173,8 @@ def glyph_pixels(source, box, bg, pad=2, reach=GLYPH_REACH, light=None):
     whole when it is not, such as a period the reader did not read, which
     then stays in the plate. Ink that runs out of that window belongs to
     something larger, such as a border, and keeps only its part within
-    `pad` of the box. `light` is as in `ink_distance`.
+    `pad` of the box. That part has no side of a box in it: a line at either end
+    of the word that runs on above and below it. `light` is as in `ink_distance`.
     """
     h, w = source.shape[:2]
     x0, y0, x1, y1 = box
@@ -195,8 +196,14 @@ def glyph_pixels(source, box, bg, pad=2, reach=GLYPH_REACH, light=None):
     held = np.bincount(labels[inside], weights=weight[inside], minlength=n)
     own = (held >= 0.5 * total) & ~rim
     own[0] = False
-    mask = own[labels] | (rim[labels] & padded)
-    return mask, (E0, F0)
+    rest = rim[labels] & padded
+    tall = np.flatnonzero(ink[max(0, y0 - F0 - pad - 1):y1 - F0 + pad + 1].all(axis=0))
+    left, right = tall[tall < x0 - E0 + pad], tall[tall >= x1 - E0 - pad]
+    if len(left):
+        rest[:, :left.max() + 1] = False
+    if len(right):
+        rest[:, right.min():] = False
+    return own[labels] | rest, (E0, F0)
 
 
 def read_words(image, scale=2, psm=11, adaptive=True):
@@ -441,8 +448,10 @@ def off_the_rule(stats, keep, h):
 
     The loose box of a large heading reaches down to the ornament below it. As
     ink of the word, that would be taken out of the picture and never drawn.
+    Nor is the side of a field beside the word a letter: it is taller than the text.
     """
     rows = lambda i: (stats[i, 1], stats[i, 1] + stats[i, 3])  # noqa: E731
+    keep = [i for i in keep if stats[i, 2] > max(2, 0.08 * h) or stats[i, 3] <= 1.2 * h]
     letters = [i for i in keep if stats[i, 3] >= 0.35 * h]
     for i in keep:
         wide, high = stats[i, 2], stats[i, 3]

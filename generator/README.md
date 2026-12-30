@@ -112,7 +112,10 @@ drawing it in the same headless Chrome that scores the page.
    because with that reader the check only cost real words ("Program" in a
    ring, "AM" in light grey).
 3. **Remove text** (`segment.py`). Verified glyphs are inpainted (Telea),
-   leaving the *plate*.
+   leaving the *plate*. A straight line that runs past a word above and below
+   it is the side of a box beside it (`sides_beside`): it stays whole, and its
+   colour does not run into the place where the word was. A word's own glyphs
+   leave out such a side too (`ocr.py`), or it would open the box's outline.
 4. **Find containers.** Boxes come from the plate in two ways. Both are
    free of chance, so a picture always gives the same boxes.
    - *Flat surfaces.* An edge map splits the plate into flat components.
@@ -146,7 +149,17 @@ drawing it in the same headless Chrome that scores the page.
    underneath. Headers and sidebars grow along their own colour, follow soft
    gradients and jump to the frame edge past avatars. Containers nest by
    containment, and a button with an icon half becomes the button with the
-   half on top.
+   half on top. A photo across the top of a card hides the card there. If it is
+   as wide as the card, within 6px on each side, and lies right on top of it,
+   the card begins at the photo's top and the photo is cut to it
+   (`take_in_photos`).
+
+   Last, the page is drawn with boxes only and the pixels beside each side of a
+   box are compared with the plate (`correct_edges`). An edge in a picture can be
+   softer than one in CSS, or have a faint line that is not the same on every
+   side. A side may move by up to 2px and take up to two lines of 1px, a border
+   and an inset shadow, where that is clearly better and no more than a tenth of
+   the side gets worse. The page is drawn again, and changes that did not help are undone.
 5. **Find images.** The containers are rendered and the residual against
    the plate marks pictorial regions. Inside containers only textured residue
    counts. Outside them a large soft area that no fill comes close to, such
@@ -161,7 +174,12 @@ drawing it in the same headless Chrome that scores the page.
    texture of its own. Removed text does not count, and cards ahead that
    span half the side stop it. Each region is a lossless WebP crop of the
    plate, with the boxes that lie on top of it taken out, so a button on a
-   photo is not there twice.
+   photo is not there twice. An icon lies the other way round: its crop also
+   holds the colour of its button. It becomes clear where it shows just what
+   lies beneath it (`lift`), so the button's own colour is seen, and can be
+   changed. Pictures with an area above 100 by 100
+   pixels are left as they are, and so are most photos with a plain margin, but
+   some small round ones are made clear too and would fade on another colour.
    The page is then drawn with boxes and images and compared with the plate
    once more. A thin line that runs along a card, the edge of a photo beside
    one or a line that a box covers is still missing there. Each such place
@@ -577,6 +595,30 @@ because one page had been mostly image.) Touch-ups hide a wrong border or
 radius instead of correcting it, so a page that looks right can still hold a
 box with a slightly wrong style. Nearly all of the CSS lines lie along the edge
 of a box of the page, so its own border is what should be corrected next.
+
+That was the next step, together with the boxes that were still missing: icon
+images clear where they show their button, sides beside a word kept out of the
+letters, small badges, tiles and rings, cards with a photo on top, and edges
+that are off by a pixel or two (steps 3 to 5). Before is 7aaf626, both built
+in full on 2026-12-30:
+
+| | Before | Now | Before, no touch-ups | Now, no touch-ups |
+|---|---|---|---|---|
+| Boxes right, 29 practice pages | 263 of 300 | **278** | 264 | **280** |
+| Boxes right, the four designs | 104 of 120 | **114** | 106 | **115** |
+| Faults a person can see, practice pages | 58 | 57 | 165 | **153** |
+| Faults a person can see, the four designs | 44 | 43 | 107 | **81** |
+| Faults a person can see, seven other pages | 56 | 58 | 132 | **127** |
+
+So the page is built better, and looks about the same: with touch-ups the
+faults that can be seen hardly move, and on the seven pages there are two more
+(short lines along an edge, on three pages; one page has one less). Words right
+stay the same on every page. The mean error rises slightly, from 0.568 to 0.571,
+from 2.704 to 2.766 and from 1.874 to 1.899, mostly because of the clear icon
+images, and images cover a little less of the page (32.7% to 31.5% on the four
+designs). Most of the 28 boxes still wrong with touch-ups (19) are inside a
+picture. All these pages were used to
+find and tune the rules, so they are no holdout.
 
 Teacher's hero photo stopped at y=306, but its soft lower edge runs under
 the row of tiles to y≈363, and the page colour showed there as a white band.
