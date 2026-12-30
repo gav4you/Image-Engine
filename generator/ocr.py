@@ -17,7 +17,7 @@ such as "·" to the word before. `read_pp` splits its lines at spaces and
 separators using per-character boxes and snaps each word to its glyphs. The
 reader is chosen per build.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -295,8 +295,8 @@ def group_lines(words):
             lh = max(w.ink[3] - w.ink[1] for w in line.words)
             overlap = min(y1, ly1) - max(y0, ly0)
             gap = x0 - last.ink[2]
-            # A dash is as low as its stroke, whatever the size of its line.
-            level = 0.45 <= hgt / max(lh, 1) <= 2.2 or word.text in DASHES | {"="} and hgt < lh
+            # A dash or a dot is as low as its stroke, whatever the size of its line.
+            level = 0.45 <= hgt / max(lh, 1) <= 2.2 or word.text in DASHES | MARKS | {"="} and hgt < lh
             if overlap >= 0.5 * min(hgt, ly1 - ly0) and -2 <= gap <= 0.75 * max(hgt, lh) and level:
                 if best is None or gap < best[0]:
                     best = (gap, line)
@@ -339,7 +339,9 @@ def measured_words(image, adaptive=True, reader="tesseract"):
     elif reader == "ppocr":
         words = read_pp(source)
     elif reader == "textreader":
-        words = read_tr(source)
+        import again
+        words = again.without_icons(source, read_tr(source), tr_engine())
+        words += again.missed_words(source, words, tr_engine())
     else:
         raise ValueError(f"unknown reader {reader!r}; choose one of {', '.join(READERS)}")
     return [w for w in words if measure(w, source) is not None]
@@ -578,7 +580,7 @@ def tr_engine():
 
 
 def split_word(text, box):
-    """A read word cut at separators: ([(part, box)], [separator box]).
+    """A read word cut at separators: ([(part, box)], [(separator, box)]).
 
     text-reader gives one box per word, so the parts share its width in
     proportion to their length.
@@ -596,7 +598,7 @@ def split_word(text, box):
     marks = [i for i, c in enumerate(text) if c in SEPARATORS and i not in kept]
     ends = [-1, *marks, n]
     parts = [(text[a + 1:b], place(a + 1, b)) for a, b in zip(ends, ends[1:]) if b > a + 1]
-    return parts, [place(i, i + 1) for i in marks]
+    return parts, [(text[i], place(i, i + 1)) for i in marks]
 
 
 # Signs that a reader gives as words of their own, and that change what a number says.
@@ -604,34 +606,74 @@ DASHES = frozenset("-–—−")
 SIGN = re.compile(r"[<>]=?|[=≤≥≠≈±×|]|[-–—−]")
 
 
+def neighbours(word, kept, reach=1.5):
+    """The kept words just before and after a word in its line, or None; `reach` in their heights."""
+    x0, y0, x1, y1 = word.box
+    line = [k for k in kept if k is not word and k.box[1] < (y0 + y1) / 2 < k.box[3]]
+    before = [k for k in line if 0 <= x0 - k.box[2] <= reach * (k.box[3] - k.box[1])]
+    after = [k for k in line if 0 <= k.box[0] - x1 <= reach * (k.box[3] - k.box[1])]
+    return (max(before, key=lambda k: k.box[2], default=None),
+            min(after, key=lambda k: k.box[0], default=None))
+
+
 def signs(found, kept):
     """The lone signs among `found` that belong to the text, given the words `kept`.
 
     "p < 0.05" without its "<" says something else. The same marks are also
     icons and dividers: a chevron after "24", a bar between two labels. So a
-    comparison counts before a number, a bar between two numbers, and a dash
-    between any two words. The reader is less sure of a lone "<" (0.86 on
+    comparison counts before a number, a bar between two numbers, a dash or
+    an equals sign between any two words, and a long dash also after the last
+    word of a line. The reader is less sure of a lone "<" (0.86 on
     clean print), so that may be as doubtful as a short word.
     """
     out = []
     for w in found:
         if not SIGN.fullmatch(w.text) or w.conf < (75 if w.text[0] in "<>" else 90):
             continue
-        x0, y0, x1, y1 = w.box
-        middle = (y0 + y1) / 2
-        line = [k for k in kept if k.box[1] < middle < k.box[3]]
-        before = [k for k in line if 0 <= x0 - k.box[2] <= 1.5 * (k.box[3] - k.box[1])]
-        after = [k for k in line if 0 <= k.box[0] - x1 <= 1.5 * (k.box[3] - k.box[1])]
-        before = max(before, key=lambda k: k.box[2]).text if before else ""
-        after = min(after, key=lambda k: k.box[0]) if after else None
+        y0, y1 = w.box[1], w.box[3]
+        before, after = neighbours(w, kept)
+        before = before.text if before else ""
         # The chevron of a pager ("‹ 12 ›") is about as tall as its number, a "<" two thirds.
         if after and w.text in "<>" and y1 - y0 > 0.92 * (after.box[3] - after.box[1]):
             continue
         after = after.text if after else ""
         number = re.match(r"[-+.$€£(]*\d", after)
-        if (before and after if w.text in DASHES
-                else number and re.search(r"\d\W*$", before) if w.text == "|" else number):
+        if (before and (after or w.text in "–—") if w.text in DASHES
+                else number and re.search(r"\d\W*$", before) if w.text == "|"
+                else number or w.text == "=" and before and after):
             out.append(w)
+    return out
+
+
+# Drawn between two words, as in "Torah • Guidance" and "Home › Charts".
+MARKS = frozenset("•·›‹")
+
+
+def marks(found, kept):
+    """The lone marks among `found` that stand between two of the words `kept`.
+
+    A dot is also a legend's key, a list's bullet or a status light, and an
+    angle also opens a menu. A mark between words is as far from the one as
+    from the other, and has the size and place that it has in type.
+    """
+    out = []
+    for w in found:
+        if w.text not in MARKS or w.conf < 70:
+            continue
+        before, after = neighbours(w, kept, 2.5)
+        if not before or not after:
+            continue
+        x0, y0, x1, y1 = w.box
+        gaps = sorted((x0 - before.box[2], after.box[0] - x1))
+        tall = min(k.box[3] - k.box[1] for k in (before, after))
+        if gaps[1] > 2 * gaps[0] + 3:
+            continue
+        wide, high = x1 - x0, y1 - y0
+        if (max(wide, high) <= 0.6 * tall and abs(wide - high) <= max(1, 0.3 * tall) if w.text in "•·"
+                else 0.3 * tall <= high <= 1.1 * tall and wide < high):
+            # A doubtful bullet as small as a middle dot is one: they are read alike.
+            doubtful = w.text == "•" and w.conf < 90 and max(wide, high) <= 0.27 * tall
+            out.append(replace(w, text="·") if doubtful else w)
     return out
 
 
@@ -705,12 +747,18 @@ TR_SIDE = 0.18   # of the box's height: how far a word's ink may lie outside its
 
 
 def tr_words(source):
-    """[(word, score, reader box, snapped box or None, light ink or None)] for every text-reader word."""
-    words, separators = [], []
+    """[(word, score, reader box, snapped box or None, light ink or None)] for every text-reader word.
+
+    A mark that may stand between words is a word here too (see `marks`).
+    """
+    words, separators, dots = [], [], []
     for w in tr_engine().read(source):
-        parts, marks = split_word(w.text, w.box)
+        parts, cuts = split_word(w.text, w.box)
         words += [(text, w.confidence, box) for text, box in parts]
-        separators += marks
+        separators += [box for text, box in cuts if text not in MARKS]
+        dots += [(text, w.confidence, box) for text, box in cuts if text in MARKS]
+    plain = len(words)          # the marks come last: they don't count for the lightness of a line
+    words += dots
 
     def beside(a, b):
         return min(a[3], b[3]) - max(a[1], b[1]) >= 0.5 * min(a[3] - a[1], b[3] - b[1])
@@ -723,7 +771,7 @@ def tr_words(source):
         letters = sum(c.isalnum() for c in text)
         # Words that stand together are all light or all dark.
         gap = 3 * (box[3] - box[1])
-        near = [lit[j] for j, (_, _, b) in enumerate(words)
+        near = [lit[j] for j, (_, _, b) in enumerate(words[:plain])
                 if beside(box, b) and b[0] - box[2] <= gap and box[0] - b[2] <= gap]
         light = lit[i] if 2 * sum(near) == len(near) else 2 * sum(near) > len(near)
         out.append((text, score, box, *snap_word(source, box, others, letters, light)))
@@ -734,7 +782,7 @@ def read_tr(source):
     """text-reader words, cut at separators, boxes snapped to glyphs.
 
     It is nearly always sure of real words. A doubtful one or two characters
-    long is an icon ("v", "D9"). It reads no icon as "&", "+" or "/", so these
+    long is an icon ("v", "D9"). It reads no icon as "&", "+", "/" or "©", so these
     count beside a single word too, as in "& Events" on a line of its own.
     """
     found = [Word(text, 100.0 * score, tight, "textreader", snapped=True, light=light)
@@ -743,5 +791,5 @@ def read_tr(source):
     # A piece of a word read once more ("a=5" and its "5") would double a digit.
     kept = [w for w in kept if not any(len(w.text) < len(k.text) and w.text in k.text and inside(w.box, k.box)
                                        for k in kept)]
-    symbols = [w for w in found if w.text in SYMBOL_WORDS | {"/"} and w.conf >= 90]
-    return kept + [w for w in symbols if between_words(w, kept, sides=1)] + signs(found, kept)
+    symbols = [w for w in found if w.text in SYMBOL_WORDS | {"/", "©"} and w.conf >= 90]
+    return kept + [w for w in symbols if between_words(w, kept, sides=1)] + signs(found, kept) + marks(found, kept)
