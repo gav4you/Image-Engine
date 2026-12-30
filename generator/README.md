@@ -129,7 +129,8 @@ drawing it in the same headless Chrome that scores the page.
    leaving the *plate*. A straight line that runs past a word above and below
    it is the side of a box beside it (`sides_beside`): it stays whole, and its
    colour does not run into the place where the word was. A word's own glyphs
-   leave out such a side too (`ocr.py`), or it would open the box's outline.
+   leave out such a side too (`ocr.py`), or it would open the box's outline,
+   also when it is a thin pale line inside the reader's box (`box_side`).
 4. **Find containers.** Boxes come from the plate in two ways. Both are
    free of chance, so a picture always gives the same boxes.
    - *Flat surfaces.* An edge map splits the plate into flat components.
@@ -148,7 +149,18 @@ drawing it in the same headless Chrome that scores the page.
      fainter outline runs within 24px around a sharp one, it is the end of
      the card's shadow and is dropped. A frame drawn
      around the whole page is a box, and photos lie in it as on the page.
-     Headers and sidebars inside it stop at its line.
+     Headers and sidebars inside it stop at its line. A small circle with a
+     line running into it is judged by what lies past its own line.
+   - *Shadows.* A white card on white may have no outline that closes. Towards
+     such a box the page gets a little darker with every pixel, and then there
+     is a step. Such steps in straight lines on both sides and below are a box
+     (`shadowed`).
+
+   Tiles of one colour that stand close together are found with an outline around
+   all of them. Where the surface around them shows in a gap at least 2px wide,
+   that outline is no box (`drop_groups`). Other parts are one surface that lines
+   divide, such as the head and the body of a card or a sidebar. They get the box
+   they make up together (`whole_cards`), and its colour is seen through them.
 
    Box edges settle where the edge profile changes, and corner radii follow
    from how much of each corner the box leaves free, where the box stands out
@@ -178,7 +190,10 @@ drawing it in the same headless Chrome that scores the page.
    the plate marks pictorial regions. Inside containers only textured residue
    counts. Outside them a large soft area that no fill comes close to, such
    as a sky, belongs to the photo. Regions merge only when the union adds
-   little empty area. Each
+   little empty area. Neighbouring pixels of a photo nearly always differ a
+   little, those of a drawn surface don't. So where such pixels fill a rectangle,
+   apart from boxes on top of it, the regions in it are one photo (`photos`), as
+   long as the rest of the picture isn't that noisy too. Each
    side then reaches across the edge band, up to 7px, to the edge it faces:
    the near edge of a box beyond it, the frame, or a side of the box that
    holds it. Boxes beside the region and cards lying on top of it do not
@@ -194,7 +209,9 @@ drawing it in the same headless Chrome that scores the page.
    changed. Pictures with an area above 100 by 100
    pixels are left as they are, and so are most photos with a plain margin, but
    a few small ones are made clear too and would fade on another colour. A
-   picture that lies over an earlier one also stays as it is.
+   picture that lies over an earlier one also stays as it is. A photo with boxes
+   or words on it becomes a box with a background picture, and they stand in it
+   (`hold_photos`).
    The page is then drawn with boxes and images and compared with the plate
    once more. A thin line that runs along a card, the edge of a photo beside
    one or a line that a box covers is still missing there. Each such place
@@ -1032,15 +1049,19 @@ Faults of shape:
   a few pixels high ends in a straight cut.
 - **Cards in a row can get different shadows.** Each card's shadow is fitted
   on its own, and one next to a photo is often judged by less of its rim.
-- **Small round marks are images.** Checkboxes, switches and other shapes
-  under about 20px often are not found as boxes.
+- **Small round marks are images.** Checkboxes and other shapes
+  under about 20px often are not found as boxes, unless they cast a shadow.
 - **A field joined to its button can be missed.** Where a search field and
   its button share one outline, only the button is found.
 - **Boxes over a photo in nearly its colour are missed**, such as a dark
   see-through menu bar on a dark photo.
-- **A photo with a plain backdrop is cut into pieces.** The backdrop and the
+- **A photo with a plain backdrop can be cut into pieces.** The backdrop and the
   dark areas pass for flat surfaces, so only the parts in between are
   pictures and straight seams show (the `clean-blog-contact` practice page).
+  `photos` finds it whole only where nearly all of it has a photo's grain, and
+  not at all in a picture that is noisy everywhere, such as a JPEG.
+- **Cards with round corners a few pixels apart are joined** where their borders
+  or shadows run together.
 - **Thin outlined pills are missed.** A pill with a one-pixel line whose ends
   are half circles stays a picture or loses its line.
 - **A full-page glow is one image.** Where no gradient comes close to the

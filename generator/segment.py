@@ -72,6 +72,9 @@ class Container:
     label: int = 0                # component label in the segmentation
     traced: bool = False          # box taken from the drawn outline itself
     settled: bool = False         # its sides are exact already
+    cast: bool = False            # found by its shadow, so it has one
+    image: str = None             # a photo that fills it, as a data URI
+    clear: bool = False           # a part of the box around it: its colour is that box's
     children: list = field(default_factory=list)
     parent: object = None
 
@@ -1154,8 +1157,122 @@ def add_lines(plate, roots):
     return roots
 
 
+def whole_cards(plate, roots, tol=4, gap=1):
+    """Pieces of one surface that lines divide get the box they are parts of.
+
+    A line from side to side parts the head of a card or of a sidebar from the
+    rest, and each part is found alone. Together they fill a rectangle in one
+    colour that is not the colour around it: returned are these new boxes. Tiles stand apart, if only by 2 pixels,
+    or have round corners where they meet.
+    """
+    h, w = plate.shape[:2]
+
+    def beside(a, b):
+        across = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+        return max(across) > 8 and min(across) >= -gap
+
+    def like(line, colour):
+        return (np.abs(line.reshape(-1, 3).astype(np.float32) - colour).max(axis=1) <= tol).mean() >= 0.9
+
+    def visit(parent, siblings):
+        for c in list(siblings):
+            visit(c, c.children)
+        frame = parent.box if parent else (0, 0, w, h)
+        parts = [c for c in siblings if c.kind == "box" and c.fill.kind == "solid" and c.area >= 1000 and c.border is None
+                 and (parent is None or np.abs(np.array(c.fill.color) - np.array(parent.fill.color)).max() > tol)]
+        while parts:
+            group = [parts.pop(0)]
+            colour = np.array(group[0].fill.color)
+            for c in group:
+                more = [k for k in parts if beside(c.box, k.box) and np.abs(np.array(k.fill.color) - colour).max() <= tol]
+                group += more
+                parts = [k for k in parts if not any(k is m for m in more)]
+            if len(group) < 2:
+                continue
+            box = [f(c.box[i] for c in group) for i, f in enumerate((min, min, max, max))]
+            x0, y0, x1, y1 = box
+            wide = [c for c in group if c.box[0] <= x0 + 2 and c.box[2] >= x1 - 2]
+            tall = [c for c in group if c.box[1] <= y0 + 2 and c.box[3] >= y1 - 2]
+            seen = np.zeros((y1 - y0, x1 - x0), bool)
+            for a, b, c, d in (c.box for c in group):
+                seen[b - y0:d - y0, a - x0:c - x0] = True
+            if not wide and not tall or seen.mean() < 0.97 or x1 - x0 < 24 or y1 - y0 < 24:
+                continue
+            if wide:                        # its margins can go on beside a picture
+                while y1 < h and like(plate[y1, x0 + 2:x0 + 8], colour) and like(plate[y1, x1 - 8:x1 - 2], colour):
+                    y1 += 1
+                while y0 > 0 and like(plate[y0 - 1, x0 + 2:x0 + 8], colour) and like(plate[y0 - 1, x1 - 8:x1 - 2], colour):
+                    y0 -= 1
+            box = (x0, y0, x1, y1)
+            if all(abs(p - q) <= 3 for p, q in zip(box, frame)) or (x1 - x0) * (y1 - y0) > 0.9 * w * h:
+                continue
+            held = [c for c in siblings if overlap(c.box, box) > 0 and c.box[0] >= x0 - 2 and c.box[1] >= y0 - 2
+                    and c.box[2] <= x1 + 2 and c.box[3] <= y1 + 2]
+            if any(overlap(c.box, box) > 0.02 and not any(c is k for k in held) for c in siblings):
+                continue
+            if any(r > 2 and (abs(c.box[a] - box[a]) > 2 or abs(c.box[b] - box[b]) > 2)
+                   for c in group for r, (a, b) in zip(c.radius, ((0, 1), (2, 1), (2, 3), (0, 3)))):
+                continue
+            joints = {int(v) for c in group for v in (c.box[1], c.box[3]) if y0 + 3 < v < y1 - 3}, \
+                {int(v) for c in group for v in (c.box[0], c.box[2]) if x0 + 3 < v < x1 - 3}
+            if any(shows_behind(plate, box, v, way) for way in (0, 1) for v in joints[way]):
+                continue
+            corner = [next((c.radius[i] for c in group if abs(c.box[a] - box[a]) <= 2 and abs(c.box[b] - box[b]) <= 2), 0.0)
+                      for i, (a, b) in enumerate(((0, 1), (2, 1), (2, 3), (0, 3)))]
+            card = Container(box, Fill("solid", tuple(float(v) for v in colour)), tuple(corner), children=held, parent=parent)
+            for c in held:
+                c.parent = card
+                c.clear = any(c is k for k in group) and np.abs(np.array(c.fill.color) - colour).max() <= 1.5
+            siblings[:] = [c for c in siblings if not any(c is k for k in held)] + [card]
+            cards.append(card)
+
+    cards = []
+    visit(None, roots)
+    return cards
+
+
+def shows_behind(plate, box, at, way, tol=3):
+    """Two lines of the surface around box go right through it near `at`: a gap between tiles."""
+    if way:
+        plate, box = plate.transpose(1, 0, 2), (box[1], box[0], box[3], box[2])
+    h, w = plate.shape[:2]
+    x0, _, x1, _ = box
+    ends = [x for x in (x0 - 3, x1 + 2) if 0 <= x < w]
+    rows = range(max(0, at - 5), min(h, at + 5))
+    same = [bool(ends) and all(np.abs(np.median(plate[y, x0 + 3:x1 - 3], axis=0) - plate[y, x]).max() <= tol for x in ends)
+            for y in rows]
+    return any(a and b for a, b in zip(same, same[1:]))
+
+
+def drop_groups(plate, containers):
+    """The outline around tiles that stand close together is no box: (containers without those)."""
+    def like(a, b):
+        return a.kind == b.kind == "box" and a.fill.kind == b.fill.kind == "solid" and \
+            np.abs(np.array(a.fill.color) - np.array(b.fill.color)).max() <= 2
+
+    kept = []
+    for c in containers:
+        x0, y0, x1, y1 = c.box
+        tiles = [] if c.border else [k for k in containers if k is not c and like(k, c) and k.area >= 300 and k.area < 0.9 * c.area and
+                                     all(p >= q - 1 for p, q in zip(k.box[:2], c.box[:2])) and
+                                     all(p <= q + 1 for p, q in zip(k.box[2:], c.box[2:]))]
+        seen = np.zeros((max(0, y1 - y0), max(0, x1 - x0)), bool)
+        for a, b, d, e in (k.box for k in tiles):
+            seen[max(0, b - y0):e - y0, max(0, a - x0):d - x0] = True
+        if len(tiles) >= 2 and seen.mean() >= 0.9 and any(
+                shows_behind(plate, c.box, int(k.box[i]), way) for k in tiles for way, i in ((0, 3), (1, 2))
+                if k.box[i] < c.box[i] - 3):
+            continue
+        kept.append(c)
+    return kept
+
+
 def close_gaps(plate, containers, gap=6):
-    """Stacked strips of the same width that miss each other by a few pixels are joined."""
+    """Stacked strips of the same width that miss each other by a few pixels are joined.
+
+    Not tiles: between those the surface behind them shows, as it does at both ends of the gap.
+    """
+    h, w = plate.shape[:2]
     big = [c for c in containers if c.area >= 5000]
     for a in big:
         for b in big:
@@ -1169,7 +1286,15 @@ def close_gaps(plate, containers, gap=6):
                     continue
                 x0, y0, x1, y1 = a.box
                 strip = (plate[a.box[3]:b.box[1], x0:x1] if lo else plate[y0:y1, a.box[2]:b.box[0]]).reshape(-1, 3)
-                off = [np.abs(np.median(strip, axis=0) - np.array(c.fill.color)).max() for c in (a, b)]
+                colour = np.median(strip, axis=0)
+                if lo:
+                    ends = [plate[a.box[3]:b.box[1], x] for x in (x0 - 3, x1 + 2) if 0 <= x < w]
+                else:
+                    ends = [plate[y, a.box[2]:b.box[0]] for y in (y0 - 3, y1 + 2) if 0 <= y < h]
+                if len(ends) == 2 and all(np.abs(e - colour).max() <= 3 for e in ends) and \
+                        min(np.abs(colour - np.array(c.fill.color)).max() for c in (a, b)) >= 3:
+                    continue
+                off = [np.abs(colour - np.array(c.fill.color)).max() for c in (a, b)]
                 near = a if off[0] <= off[1] else b
                 if min(off) <= 12:
                     side = list(near.box)
@@ -1214,6 +1339,12 @@ def outlined(plate, lab, zone=None, limit=6.5, min_area=300):
         if reaches_past(plate, box, shapes):
             continue
         around = flat_around(plate, box, mask) if size < 5000 else None
+        if around is None and size < 5000 and max(radius) - min(radius) <= 2:
+            line = drawn_border(plate, box, max(radius))
+            if line:                    # what lies around it begins past its line
+                bx0, by0, bx1, by1 = line[0]
+                around = flat_around(plate, line[0], round_rect_mask(
+                    by1 - by0, bx1 - bx0, tuple(r + x0 - bx0 if r else 0.0 for r in radius)))
         if around is None and size < 5000:
             continue
         depth = cv2.distanceTransform(np.pad(mask, 1).astype(np.uint8), cv2.DIST_L2, 5)[1:-1, 1:-1]
@@ -1253,7 +1384,15 @@ def outlined(plate, lab, zone=None, limit=6.5, min_area=300):
         line = drawn_border(plate, box, max(radius)) if bar is None else None
         if line:
             if resid <= limit:
-                found.append(Container(line[0], fill, radius, border=line[1:], label=label, traced=True, settled=True))
+                c = Container(line[0], fill, radius, border=line[1:], label=label, traced=True, settled=True)
+                bx0, by0, bx1, by1 = c.box
+                if min(radius) > 0.4 * min(mask.shape) and abs((bx1 - bx0) - (by1 - by0)) <= 1:
+                    # A circle has no straight side, so its line is measured all the way round.
+                    c.radius = (min(bx1 - bx0, by1 - by0) / 2,) * 4
+                    ring = round_line(plate, c)
+                    if ring and ring[2] == 0:           # one that lies further out has a glow
+                        c.border = ring[:2]
+                found.append(c)
         elif bar is None:
             if resid > limit:
                 continue
@@ -1391,6 +1530,103 @@ def strips(plate, filled, sub, corner, zone=None, label=0, limit=None, least=300
     return found
 
 
+def darkening(light, span=5, least=3.5):
+    """Where a box may begin: what lies to the left gets darker towards it, then there is a step.
+
+    That is a soft shadow, seen from outside. It shows a box of any colour, also a
+    white one on white.
+    """
+    h, w = light.shape
+    step = np.diff(light, axis=1, prepend=light[:, :1])
+    before = np.stack([np.pad(step, ((0, 0), (k, 0)))[:, :w] for k in range(1, span + 1)])
+    found = (before <= 0.4).all(axis=0) & (before >= -5).all(axis=0) & (before.sum(axis=0) <= -least) & \
+        (np.abs(step) >= np.maximum(5, 1.8 * np.abs(before[0]) + 2))
+    found[:, :span + 1] = False
+    return found
+
+
+def straight(mask, least, gap=6):
+    """The upright lines in a mask: (x, top, bottom)."""
+    found = []
+    for x in np.flatnonzero(mask.any(axis=0)):
+        ys = np.flatnonzero(mask[:, x])
+        cut = np.flatnonzero(np.diff(ys) > gap + 1)
+        for a, b in zip(np.r_[0, cut + 1], np.r_[cut, len(ys) - 1]):
+            if b - a + 1 >= max(least, 0.8 * (ys[b] - ys[a] + 1)):
+                found.append((int(x), int(ys[a]), int(ys[b]) + 1))
+    return found
+
+
+def shadowed(plate, round_most=40):
+    """Boxes that show by the soft shadow around them: (box, radius)."""
+    light = plate.astype(np.float32).mean(axis=2)
+    h, w = light.shape
+    left, right = straight(darkening(light), 4), straight(darkening(light[:, ::-1]), 4)
+    top, bottom = straight(darkening(light.T), 8), straight(darkening(light[::-1].T), 8)
+    right = [(w - x, a, b) for x, a, b in right]
+    bottom = [(h - y, a, b) for y, a, b in bottom]
+
+    def ends(gap, r):
+        return -3 <= gap <= max(3, 1.6 * r + 4)
+
+    found = []
+    for x0, a, b in left:
+        for x1, c, d in sorted(right):
+            if x1 - x0 < 16 or abs(a - c) > 6 or abs(b - d) > 6:
+                continue
+            low = [(y, x0 - p, x1 - q) for y, p, q in bottom if -2 <= p - x0 <= round_most and -2 <= x1 - q <= round_most]
+            low = [(y, max(-p, q, 0)) for y, p, q in low if abs(p + q) <= 8 and ends(y - max(b, d), max(-p, q))]
+            if min(b, d) >= h - 1:
+                low = [(h, 0)]              # it runs out of the picture
+            if not low:
+                continue
+            y1, r = min(low)
+            high = [y for y, p, q in top if ends(min(a, c) - y, max(r, p - x0)) and min(q, x1) - max(p, x0) >= 0.6 * (x1 - x0 - 2 * r)]
+            if high:
+                y0 = min(high)
+            else:                           # its shadow falls downwards, so its top is only an edge
+                lo, hi = max(1, min(a, c) - int(1.6 * r) - 4), min(a, c) + 3
+                quarter = (x1 - x0) // 4
+                rows = np.median(light[lo - 1:hi, x0 + quarter:x1 - quarter], axis=1)
+                y0 = lo + int(np.abs(np.diff(rows)).argmax())
+                if np.abs(np.diff(rows)).max() < 3:
+                    continue
+            if y1 - y0 >= 12:
+                found.append(((x0, y0, x1, y1), r))
+            break
+    return found
+
+
+def add_shadowed(plate, found, shapes, most=14):
+    """Boxes known by their shadow correct those found together with it, and are added where there is none."""
+    for box, r in shapes:
+        x0, y0, x1, y1 = box
+        near = [c for c in found if c.kind == "box" and overlap(c.box, box) >= 0.6 and
+                all(abs(p - q) <= most for p, q in zip(c.box, box))]
+        inner = plate[y0:y1, x0:x1].reshape(-1, 3)[round_rect_mask(y1 - y0, x1 - x0, (r,) * 4).ravel()]
+        colour = np.median(inner, axis=0)
+        plain = (np.abs(inner - colour).max(axis=1) <= 12).mean() >= 0.5
+        if near:
+            c = max(near, key=lambda c: overlap(c.box, box))
+            if c.settled:
+                continue                    # a line is drawn around it
+            if any(abs(p - q) > 1 for p, q in zip(c.box, box)):
+                c.radius = (float(r),) * 4
+                if plain and np.abs(np.array(c.fill.color) - colour).max() > 4:
+                    c.fill = Fill("solid", tuple(float(v) for v in colour))      # that was the shadow's
+        elif plain:
+            c = Container(box, Fill("solid", tuple(float(v) for v in colour)), (float(r),) * 4)
+            found.append(c)
+        else:
+            continue
+        c.box, c.traced, c.settled, c.cast = box, True, True, True
+        for k in found:                     # its parts don't reach past it
+            if k is not c and overlap(k.box, box) > 0 and k.area < c.area and \
+                    all(p >= q - 4 for p, q in zip(k.box[:2], box[:2])) and all(p <= q + 4 for p, q in zip(k.box[2:], box[2:])):
+                k.box = tuple(f(p, q) for f, p, q in zip((max, max, min, min), k.box, box))
+    return found
+
+
 def find_containers(plate, lab, zone=None, min_area=300, min_rect=0.75, max_resid=4.5):
     """Flat components become boxes; flat non-rectangular ones become strips.
 
@@ -1456,6 +1692,7 @@ def find_containers(plate, lab, zone=None, min_area=300, min_rect=0.75, max_resi
         elif area >= 5000:
             found += strips(plate, filled, sub, (x0, y0), label=index, least=min_area)
     found = add_outlined(plate, found, outlined(plate, lab, zone))
+    found = add_shadowed(plate, found, shadowed(plate))
     frame = plate.shape[1] * plate.shape[0]
     found = [c for c in found if c.area < 0.98 * frame]
     return found, background, surfaces
@@ -1591,12 +1828,19 @@ def settle_box(plate, c, least=4):
     if min(x1 - x0, y1 - y0) < 9:
         return
 
+    def middle(line):
+        """Of a side that is all curve, only the part where it is not a pixel away yet."""
+        r = min(c.radius)
+        keep = max(2, int(r ** 0.5))
+        return line if r < 0.45 * min(x1 - x0, y1 - y0) or len(line) <= 2 * keep or x1 - x0 != y1 - y0 else \
+            line[len(line) // 2 - keep:(len(line) + 1) // 2 + keep]
+
     room = {"top": y0, "bottom": h - y1, "left": x0, "right": w - x1}
     move = dict.fromkeys(room, 0)
     for side in room:
         if room[side] < 4:
             continue
-        lines = {d: np.median(side_line(plate, c.box, side, d), axis=0) for d in range(-5, 4)}
+        lines = {d: np.median(middle(side_line(plate, c.box, side, d)), axis=0) for d in range(-5, 4)}
         inside = lines[-4]
         crisp = np.abs(lines[-5] - inside).max() <= 2 and np.abs(lines[2] - lines[3]).max() <= 2 and \
             np.abs(lines[-3] - inside).max() <= 2
@@ -1754,7 +1998,7 @@ def fit_shadow(plate, c, owned, outside, busy=None, flat_ground=False):
     as browsers implement box-shadow blur. The colour term is solved by least
     squares for every grid point of (x, y, blur).
     """
-    if min(c.box[2] - c.box[0], c.box[3] - c.box[1]) < 20:
+    if min(c.box[2] - c.box[0], c.box[3] - c.box[1]) < 20 and not c.cast:
         return                      # the halo of a small drawing, not a shadow
     profiles = side_profiles(plate, c.box, owned, busy=busy)
     if len(profiles) < (1 if flat_ground else 2):
@@ -2121,7 +2365,7 @@ def analyze_plate(plate, glyphs=None, sides=None):
     for c in containers:
         if not c.settled:
             (settle_box if c.traced else snap_box)(plate, c)
-    containers = dedupe(containers)
+    containers = drop_groups(plate, dedupe(containers))
     close_gaps(plate, containers)
     for c, room in rooms:
         c.box = tuple(f(a, b) for f, a, b in zip((max, max, min, min), c.box, room))
@@ -2146,16 +2390,195 @@ def analyze_plate(plate, glyphs=None, sides=None):
             c, containers, owner[win[0]:win[1], win[2]:win[3]], page)
         if c.border is None:
             fit_border(plate, c, owned)
-        outside = ring_colour(plate, c.box, owned, busy=busy)
-        if outside is None:
-            outside = next((f.color for f in (c.parent and c.parent.fill, page, background) if f),
-                           tuple(np.median(plate[::4, ::4].reshape(-1, 3), axis=0)))
-        ground = c.parent.fill if c.parent else page
-        flat = ground is not None and ground.kind == "solid"
-        fit_shadow(plate, c, owned, ground.color if flat else outside, busy, flat)
+        find_shadow(plate, c, owned, page, background, busy)
     prune_redundant(settle_borders(plate, settle_families(plate, roots)))
     add_lines(plate, roots)
+    for c in whole_cards(plate, roots):
+        for k in c.children:
+            if k.clear:                     # what it seemed to cast, the whole box casts
+                k.shadow = None
+        owned = np.zeros(plate.shape[:2], bool)
+        for k in c.parent.children if c.parent else roots:
+            if k is not c:
+                owned[max(0, k.box[1]):k.box[3], max(0, k.box[0]):k.box[2]] = True
+        find_shadow(plate, c, owned, page, background, busy)
     return roots, page or background, lab
+
+
+def find_shadow(plate, c, owned, page, background, busy):
+    outside = ring_colour(plate, c.box, owned, busy=busy)
+    if outside is None:
+        outside = next((f.color for f in (c.parent and c.parent.fill, page, background) if f),
+                       tuple(np.median(plate[::4, ::4].reshape(-1, 3), axis=0)))
+    ground = c.parent.fill if c.parent else page
+    flat = ground is not None and ground.kind == "solid"
+    fit_shadow(plate, c, owned, ground.color if flat else outside, busy, flat)
+
+
+def photos(plate, roots, raster_boxes, least=(120, 100), noisy=0.25):
+    """Photos of which only pieces were found: (box, radius).
+
+    Every pixel of a photo differs a little from the next, and those of a drawn
+    surface don't. So a rectangle of such pixels is one photo, also where some of
+    it is smooth or lies under a box. That tells nothing in a picture that is noisy
+    all over.
+    """
+    h, w = plate.shape[:2]
+    f = plate.astype(np.int16)
+    along, down = np.zeros((h, w), bool), np.zeros((h, w), bool)
+    along[:, 1:] = (f[:, 1:] != f[:, :-1]).any(axis=2)
+    down[1:] = (f[1:] != f[:-1]).any(axis=2)
+    dense = cv2.blur((along | down).astype(np.float32), (15, 15)) > 0.5
+    # An outline all around says most of it; without one, more must be known to be a picture.
+    shapes = [(box, radius, 0.05) for box, mask, radius in box_shapes(plate)
+              if box[2] - box[0] >= least[0] and box[3] - box[1] >= least[1] and
+              dense[box[1]:box[3], box[0]:box[2]][mask].mean() >= 0.97]
+    everything, stack = [], list(roots)
+    while stack:
+        everything.append(stack.pop())
+        stack += everything[-1].children
+    whole = np.ones((41, 41), np.uint8)
+    rest = cv2.morphologyEx(cv2.morphologyEx(np.pad(dense.astype(np.uint8), 41, mode="edge"), cv2.MORPH_CLOSE, whole),
+                            cv2.MORPH_OPEN, whole)[41:-41, 41:-41]
+    lab, _ = ndi.label(rest)
+    for i, (ys, xs) in enumerate(ndi.find_objects(lab), start=1):
+        x0, y0, x1, y1 = xs.start, ys.start, xs.stop, ys.stop
+        # The first row past the photo differs from the photo's last one, but not within itself.
+        for _ in range(2):
+            y1 -= bool(along[y1 - 1, x0:x1].mean() < 0.5 * along[y1 - 6, x0:x1].mean())
+            x1 -= bool(down[y0:y1, x1 - 1].mean() < 0.5 * down[y0:y1, x1 - 6].mean())
+        if x1 - x0 < least[0] or y1 - y0 < least[1]:
+            continue
+        box = (x0, y0, x1, y1)
+        under = np.zeros((h, w), bool)          # what a box on the photo hides of it
+        for c in everything:
+            if c.traced and c.kind == "box" and c.area < 0.5 * (x1 - x0) * (y1 - y0):
+                under[max(0, c.box[1]):c.box[3], max(0, c.box[0]):c.box[2]] = True
+        part, hidden = lab[y0:y1, x0:x1] == i, under[y0:y1, x0:x1]
+        filled = (part | hidden).mean()
+        if hidden.mean() <= 0.4 and filled >= 0.85 and not parted(plate, box, under) and \
+                (filled >= 0.98 or edges_show(plate, box, under)):
+            shapes.append((box, (0.0,) * 4, 0.15))
+    found = []
+    for box, radius, share in shapes:
+        x0, y0, x1, y1 = box
+        size = (x1 - x0) * (y1 - y0)
+        if size > 0.8 * h * w or any(overlap(box, b) > 0 for b, _ in found) or \
+                any(overlap(box, c.box) >= 0.9 for c in everything) or any(overlap(box, b) >= 0.9 for b in raster_boxes):
+            continue
+        around = np.ones((h, w), bool)
+        around[y0:y1, x0:x1] = False
+        pieces = np.zeros((y1 - y0, x1 - x0), bool)
+        for a, b, c, d in raster_boxes:
+            pieces[max(0, b - y0):max(0, d - y0), max(0, a - x0):max(0, c - x0)] = True
+        if dense[around].mean() <= noisy and pieces.mean() >= share:
+            found.append((box, radius))
+    return found
+
+
+def parted(plate, box, under):
+    """Is there a gap right through box, as between two photos side by side?"""
+    x0, y0, x1, y1 = box
+    for part, hidden in ((plate[y0:y1, x0:x1], under[y0:y1, x0:x1]),
+                         (plate[y0:y1, x0:x1].transpose(1, 0, 2), under[y0:y1, x0:x1].T)):
+        light = np.ma.array(part.astype(np.float32).mean(axis=2), mask=hidden)
+        middle = np.ma.median(light, axis=0).filled(np.nan)
+        spread = np.ma.median(np.abs(light - middle), axis=0).filled(np.nan)
+        flat = (np.abs(light - middle) <= 6).filled(True).mean(axis=0) >= 0.95
+        flat &= (~hidden).mean(axis=0) >= 0.3
+        for x in np.flatnonzero(flat[8:-8] & flat[9:-7]) + 8:
+            if max(np.abs(middle[x] - middle[x - 8]), np.abs(middle[x] - middle[x + 8])) >= 12 and spread[x] <= 3:
+                return True
+    return False
+
+
+def edges_show(plate, box, under, least=8):
+    """Does every side of box that isn't the picture's own have a clear edge?"""
+    h, w = plate.shape[:2]
+    x0, y0, x1, y1 = box
+    f = plate.astype(np.int16)
+    for inside, outside, hidden, there in ((f[y0 + 1, x0:x1], f[max(0, y0 - 2), x0:x1], under[y0, x0:x1], y0 >= 2),
+                                           (f[y1 - 2, x0:x1], f[min(h - 1, y1 + 1), x0:x1], under[y1 - 1, x0:x1], y1 <= h - 2),
+                                           (f[y0:y1, x0 + 1], f[y0:y1, max(0, x0 - 2)], under[y0:y1, x0], x0 >= 2),
+                                           (f[y0:y1, x1 - 2], f[y0:y1, min(w - 1, x1 + 1)], under[y0:y1, x1 - 1], x1 <= w - 2)):
+        step = np.abs(inside - outside).max(axis=1)[~hidden]
+        if there and (len(step) < 20 or (step >= least).mean() < 0.9):
+            return False
+    return True
+
+
+def make_whole(roots, raster_boxes, shapes, near=3):
+    """Put each photo in the place of its pieces: (roots, picture boxes)."""
+    def within(b, box):
+        return all(p >= q - near for p, q in zip(b[:2], box[:2])) and all(p <= q + near for p, q in zip(b[2:], box[2:]))
+
+    boxes = [b for b in raster_boxes if not any(within(b, box) for box, _ in shapes)] + [box for box, _ in shapes]
+    kept, stack = [], list(roots)
+    while stack:
+        c = stack.pop()
+        stack += c.children
+        # What was found in a photo without an outline of its own is a smooth part of it.
+        if not any(within(c.box, box) and (c.kind == "region" or not c.traced or
+                                           sum(abs(p - q) <= near for p, q in zip(c.box, box)) >= 2) for box, _ in shapes):
+            kept.append(c)
+    for c in kept:
+        c.children, c.parent = [], None
+    return nest(kept), boxes
+
+
+def under_photo(roots, background, shapes, size):
+    """A photo can be most of the page, and its colour was then taken for the page's.
+
+    The box that fills the rest is the page: (roots, background).
+    """
+    w, h = size
+    for c in [c for c in roots if c.fill.kind == "solid" and c.border is None]:
+        seen = np.zeros((h, w), bool)
+        for x0, y0, x1, y1 in [c.box] + [box for box, _ in shapes]:
+            seen[max(0, y0):y1, max(0, x0):x1] = True
+        if seen.mean() >= 0.98:
+            for k in c.children:
+                k.parent = None
+            return [k for k in roots if k is not c] + c.children, c.fill
+    return roots, background
+
+
+def hold_photos(plate, roots, raster_boxes, shapes, glyphs=None, whole=None, least=(120, 100)):
+    """Photos with something on them are boxes of the page, filled with a picture: (roots, those boxes).
+
+    `whole` says of each picture that it has no see-through pixels. Pictures are
+    drawn first and boxes over them, so one that lies half on another stays a picture.
+    """
+    everything, stack = [], list(roots)
+    while stack:
+        everything.append(stack.pop())
+        stack += everything[-1].children
+
+    def inside(b, box):
+        return all(p >= q - 1 for p, q in zip(b[:2], box[:2])) and all(p <= q + 1 for p, q in zip(b[2:], box[2:]))
+
+    cards = []
+    for i, box in enumerate(raster_boxes):
+        x0, y0, x1, y1 = (int(v) for v in box)
+        if x1 - x0 < least[0] or y1 - y0 < least[1] or whole is not None and not whole[i]:
+            continue
+        others = [b for b in raster_boxes if b is not box and overlap(b, box) > 0]
+        size = (x1 - x0) * (y1 - y0)
+        if any(not inside(b, box) for b in others) or \
+                any(c.area >= size and overlap(box, c.box) > 0 and not inside(box, c.box) for c in everything):
+            continue
+        shape = next((radius for b, radius in shapes if overlap(box, b) >= 0.97), None)
+        written = glyphs is not None and glyphs[y0:y1, x0:x1].any()
+        if shape is None and not written and not any(inside(c.box, box) for c in everything if c.kind == "box"):
+            continue
+        mean = tuple(float(v) for v in plate[y0:y1, x0:x1].reshape(-1, 3).mean(axis=0))
+        cards.append(Container(box, Fill("solid", mean), shape or (0.0,) * 4, traced=True, settled=True))
+    if not cards:
+        return roots, []
+    for c in everything:
+        c.children, c.parent = [], None
+    return nest(everything + cards), cards
+
 
 
 def drop_inside_rasters(roots, raster_boxes, share=0.05, small=3000, vague=12000):
