@@ -459,20 +459,34 @@ second in a run got other containers than the same page built alone.
 The last step replaced the colour split. MAE says little about boxes, since
 it falls when a box is lost to an image, so the step was judged by the boxes
 themselves: hand labels of the 120 boxes on the four designs, and the known
-boxes of 29 practice pages built from open-source website templates. A box
-is right when every side is within 2px or it overlaps by 90%.
+boxes of the 29 practice pages of the proof score (`proof/`), which are built
+from open-source website templates. A box is right when every side is within
+2px or it overlaps by 90%. All pages were read with text-reader.
 
-| Boxes right | Before | After |
+| | Before | After |
 |---|---|---|
-| Student (30) and Teacher (31), used for tuning | 26 | 56 |
-| Rabbi (28) and Staff (31) | 41 | 54 |
-| 29 practice pages (298), built with Tesseract | 156 | 249 |
+| Boxes found, Student and Teacher (61), used for tuning | 27 | 55 |
+| Boxes found, Rabbi and Staff (59) | 38 | 56 |
+| Boxes right on the finished page, all four (120) | 59 | 86 |
+| Boxes right on the finished page, 29 practice pages (297) | 178 | 257 |
+| Pictures right, practice pages (255) | 231 | 234 |
+| Blemishes, practice pages | 194 | 123 |
+| Faults a person can see, practice pages | 310 | 208 |
 
-All counts are of the finished pages. On the practice pages, blemishes fell from 95 to
-60 and all faults a person can see from 389 to 310. The method was tuned on
-these pages as well, so they are no holdout. Staff was looked at once near
-the end: a dash read on its search box's outline had opened the outline, and
-the header was lost.
+The first two rows compare the page's containers with the labels. The others
+come from the proof score, which looks at the finished page: a box that lies
+hidden in another box of the same colour, or in a picture, does not count
+there.
+
+On seven pages of other real websites, which have dark photos, soft skies and
+thin gold lines, the step did not help by this count: faults a person can see
+rose from 156 to 173, and words right from 1094 to 1097 of 1137. Most of the
+rise is on one page, where thin frame lines drawn too strong or too weak in
+places are counted piece by piece (10 to 30 blemishes) while its mean error
+fell from 4.33 to 3.69. Lost ornament lines and broken rings remain. The
+method was tuned on the practice pages as well, so they are no holdout, and
+Staff was looked at once near the end: a dash read on its search box's outline
+had opened the outline, and the header was lost.
 
 Teacher's hero photo stopped at y=306, but its soft lower edge runs under
 the row of tiles to y≈363, and the page colour showed there as a white band.
