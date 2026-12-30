@@ -79,19 +79,30 @@ drawing it in the same headless Chrome that scores the page.
    the check and stay in the picture. Not all do: see *Known failures*.
 3. **Remove text** (`segment.py`). Verified glyphs are inpainted (Telea),
    leaving the *plate*.
-4. **Find containers.** An edge map splits the plate into flat components.
-   A component whose colours form two clusters is cut in two (k-means, its
-   seed reset for every call, so a page does not depend on what was built
-   before it).
-   Each component's fill is fitted as a solid colour, a two-stop linear
-   gradient or, for strips, a multi-stop gradient from a median colour
-   profile. Shapes are fitted as rounded rectangles with per-corner radii;
-   clean shapes keep their full bounds, so circles stay circles. Box edges
-   snap to where the median edge profile changes, and a one-pixel ring
-   becomes a border. A `box-shadow` is fitted with an erf model when the
-   surround allows. Headers and sidebars grow along their own colour, follow
-   soft gradients and jump to the frame edge past avatars. Smaller pieces of
-   the same surface join the strip. Containers nest by containment.
+4. **Find containers.** Boxes come from the plate in two ways. Both are
+   free of chance, so a picture always gives the same boxes.
+   - *Flat surfaces.* An edge map splits the plate into flat components.
+     Edges inside removed text do not count, since the inpainting made them
+     up. A component that leaked through a hole in an outline is cut at its
+     narrow necks, and a cut stays only where an edge backs it. Colour alone
+     never cuts, so a gradient or a soft shadow stays whole. Each fill is a
+     solid colour, a two-stop linear gradient or a multi-stop gradient from
+     a median colour profile.
+   - *Drawn outlines.* Closed outlines in the shape of a rounded rectangle
+     are boxes too: a white field on a white page shows only by its thin
+     border, and a pale card by a faint step. A row of boxes with closed gaps
+     is not one box.
+
+   Box edges settle where the edge profile changes, and corner radii follow
+   from how much of each corner the box leaves free. A border belongs to one
+   box: where a header or a table row shares it, the card keeps it, and only
+   the line between the parts stays. Single sides can have borders of their
+   own (a line under a header, a coloured bar down a card). A `box-shadow`
+   is fitted with an erf model against the colour of the page or of the card
+   underneath. Headers and sidebars grow along their own colour, follow soft
+   gradients and jump to the frame edge past avatars. Containers nest by
+   containment, and a button with an icon half becomes the button with the
+   half on top.
 5. **Find images.** The containers are rendered and the residual against
    the plate marks pictorial regions. Inside containers only textured residue
    counts. Regions merge only when the union adds little empty area. Each
@@ -103,7 +114,8 @@ drawing it in the same headless Chrome that scores the page.
    plate: a photo can fade out under a row of cards, and the fade has no
    texture of its own. Removed text does not count, and cards ahead that
    span half the side stop it. Each region is a lossless WebP crop of the
-   plate.
+   plate, with the boxes that lie on top of it taken out, so a button on a
+   photo is not there twice.
 6. **Fit text.** Canvas metrics at 100px give size, letter spacing, word
    spacing, pen position and baseline analytically. Size and baseline are
    character-weighted medians over words, so an icon read as "Q" cannot
@@ -244,22 +256,18 @@ byte-identical to the ones built here.
 
 ## Results
 
-The Teacher, Rabbi and Staff rows are the CI run of c36c56a
-([run 50839552135](https://github.com/gav4you/Image-Engine/actions/runs/50839552135),
-2026-12-21): headless Chrome for Testing 158.0.8127.88, Playwright 1.55.0,
-Tesseract 5.3.4, Python 3.12, viewport 1536×864 at 1×. A local run on
-2026-12-29 with Chrome 159.0.8154.112 and Python 3.13 gave the same scores
-and byte-identical `render.png` files. The Student row is a local run of the
-same day with the baseline check added, which changes only that page, by
-one comma. The prototype rows are local. The
+The rows are a local run on 2026-12-30 with headless Chrome for Testing
+159.0.8154.112, Playwright 1.55.0, Tesseract 5.3.4, Python 3.13 and viewport
+1536×864 at 1×. For the step before, a local run and CI (Chrome
+158.0.8127.88, Python 3.12) gave byte-identical `render.png` files. The
 references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 
 | Page | Kind | MAE | Raster coverage | Text recall | Matched text area | Text offset | Text colour ΔE00 | DOM text chars |
 |---|---|---|---|---|---|---|---|---|
-| Student `21320(7).webp` | generated | **4.314** | 30.9% | **92.3%** | 97.5% | **0.64 px** | **2.03** | 947 |
-| Teacher `21325(7).webp` | generated | **4.884** | 31.3% | **96.3%** | 98.5% | **0.54 px** | **2.06** | 1190 |
-| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.646** | 31.2% | **96.5%** | 94.6% | **0.52 px** | **1.84** | 878 |
-| Staff `21327(1).webp` | engine test artifact (holdout) | **5.097** | 30.3% | **91.4%** | 94.1% | **0.88 px** | **2.17** | 1313 |
+| Student `21320(7).webp` | generated | **4.079** | 27.5% | **93.4%** | 97.8% | **0.52 px** | **2.02** | 947 |
+| Teacher `21325(7).webp` | generated | **4.566** | 28.6% | **96.8%** | 97.7% | **0.94 px** | **2.27** | 1190 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.417** | 31.2% | **97.2%** | 99.0% | **0.42 px** | **1.80** | 878 |
+| Staff `21327(1).webp` | engine test artifact (holdout) | **4.734** | 29.6% | **93.3%** | 95.4% | **1.10 px** | **2.27** | 1313 |
 | Student v25 | hand-made prototype | 19.535 | 7.3% | 48.0% | 93.7% | 14.12 px | 4.60 | 1081 |
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.1% | 94.4% | 13.44 px | 5.10 | 1284 |
 
@@ -312,20 +320,20 @@ as Student and Teacher. Up to the weight step described below, the method
 was tuned on those two pages only; see the next section for what was
 looked at on the holdouts since.
 
-The cost is raster coverage. About 31% of each generated frame is image,
+The cost is raster coverage. About 29% of each generated frame is image,
 against 7% and 23% for the prototypes. The hero photograph alone is about
 25% of the frame. The rest is course thumbnails, avatars and icons.
 
 A page builds in 31–39 s here and 47–60 s on CI. Of the local time: OCR 2–3 s, segmentation 2.5–3 s, images 0.5 s,
 text fitting 9–10 s, word moves 5–6 s, rebuilding the lettering 8–11 s and
 evaluation 5–8 s. Each page is 0.9–1.0 MB because the images are lossless
-and the fonts are embedded. A page has 27–41 containers, 64–125 images and
+and the fonts are embedded. A page has 34–39 containers, 67–111 images and
 74–116 text elements.
 
 Splitting each page's error by region shows where the rest of the MAE is.
 This was measured on d731d7e, before photos grew under cards, which removed
 most of what Teacher had under "everything else".
-Text pixels (where either the render's or the picture's letters differ from
+At c36c56a, text pixels (where either the render's or the picture's letters differ from
 the background, grown by 1px) carry 2.37, 2.88, 2.14 and 3.27 of the four
 pages' MAE: 54–64% of it. The 3px bands along box edges carry 0.50–1.04,
 images 0.23–0.49 and everything else 0.75–1.17. Of the text error, 0.06–0.23
@@ -343,11 +351,15 @@ not read, or were read and then dropped.
 | Broken rebuilt glyphs rejected (d731d7e) | 4.193 / 88.8% | 5.320 / 96.3% | 3.693 / 96.5% | 5.078 / 92.4% |
 | Colour split seeded the same for every call | 4.328 / 91.8% | 5.341 / 96.3% | 3.687 / 96.5% | 5.109 / 91.4% |
 | Photos grow under the cards on them (c36c56a) | 4.313 / 91.8% | 4.884 / 96.3% | 3.646 / 96.5% | 5.097 / 91.4% |
-| Rebuilt glyphs off their baseline rejected | **4.314** / 92.3% | **4.884** / 96.3% | **3.646** / 96.5% | **5.097** / 91.4% |
+| Rebuilt glyphs off their baseline rejected | 4.314 / 92.3% | 4.884 / 96.3% | 3.646 / 96.5% | 5.097 / 91.4% |
+| Boxes from edges and outlines instead of a colour split | **4.079** / 93.4% | **4.566** / 96.8% | **3.417** / 97.2% | **4.734** / 93.3% |
 
 Each cell is MAE / text recall. The start row's recall is rescored with the
 in-line "&" counted, which changes it by up to 0.3 points from the table at
-91ed03c. Over the round MAE fell by 1.39–1.87 per page, 22–34%.
+91ed03c. Over the round, up to the last
+step but one, MAE fell by 1.39–1.87 per page, 22–34%. In the last step the
+mean text offset grew on Teacher (0.54 to 0.94 px) and Staff (0.88 to
+1.10 px) while more of their words were read; the cause was not looked for.
 
 Taken apart, the per-word moves did nearly all of the second row's gain.
 The moves alone, with the old masks, gave 5.067, 6.180, 5.052 and 5.850. The
@@ -377,8 +389,25 @@ plate, which were there before the lettering step.
 
 Seeding the colour split bought repeatability, not a better score. Before,
 OpenCV's random generator carried over from page to page, so a page built
-second in a run got other containers than the same page built alone. The
-split itself is still a matter of luck: see *Known failures*.
+second in a run got other containers than the same page built alone.
+
+The last step replaced the colour split. MAE says little about boxes, since
+it falls when a box is lost to an image, so the step was judged by the boxes
+themselves: hand labels of the 120 boxes on the four designs, and the known
+boxes of 29 practice pages built from open-source website templates. A box
+is right when every side is within 2px or it overlaps by 90%.
+
+| Boxes right | Before | After |
+|---|---|---|
+| Student (30) and Teacher (31), used for tuning | 26 | 56 |
+| Rabbi (28) and Staff (31) | 41 | 51 |
+| 29 practice pages (298), built with Tesseract | 156 | 250 |
+
+All counts are of the finished pages. On the practice pages, blemishes fell from 95 to
+54 and all faults a person can see from 389 to 304. The method was tuned on
+these pages as well, so they are no holdout. Staff was looked at once near
+the end: a dash read on its search box's outline had opened the outline, and
+the header was lost.
 
 Teacher's hero photo stopped at y=306, but its soft lower edge runs under
 the row of tiles to y≈363, and the page colour showed there as a white band.
@@ -600,18 +629,16 @@ Faults that change what the page says:
 
 Faults of shape:
 
-- **A white stripe crosses Student's header.** The sidebar's box ends at
-  x=248 and the header's starts at x=254, so the page colour shows between.
-- **Buttons are cut in two.** Teacher's Home button and profile card, and
-  Staff's profile card, are half image, half box. On Teacher the colour
-  split cuts their gradient part-way.
-- **Progress rings are notched** on Student, Teacher and Staff. The ring is
-  cropped as several images around the box found in its centre.
-- **Boxes and outlines are lost.** Staff's green "Sent" badge has no
-  background, Teacher's round initials badges are clipped, and the lower
-  cards on Student and Teacher lose most of their outline.
-- **A flat box lies on Staff's photo**, dark blue, behind "Good Morning,
-  Sarah" and the line below it.
+- **Slivers of shadow stay as images.** Below some rows of cards a pale strip
+  a few pixels high ends in a straight cut.
+- **Cards in a row can get different shadows.** Each card's shadow is fitted
+  on its own, and one next to a photo is often judged by less of its rim.
+- **Small round marks are images.** Checkboxes, switches and other shapes
+  under about 20px often are not found as boxes.
+- **A field joined to its button can be missed.** Where a search field and
+  its button share one outline, only the button is found.
+- **Boxes over a photo in nearly its colour are missed**, such as a dark
+  see-through menu bar on a dark photo.
 
 Causes and limits:
 
@@ -653,15 +680,6 @@ Causes and limits:
   heading. Leaving text in the picture would break the rule that text is
   real DOM. The intended fix is a photo inpainting model (see *Ideas from
   other projects*).
-- **The box finder is sensitive to the plate and to the colour split's
-  seed.** A few changed words can merge or split containers. With the
-  PP-OCRv6 reader, Student has 39 containers instead of 34. Seed 7 instead
-  of 0 gives Student 38 containers and MAE 4.095 (at c36c56a). Between seeds
-  and ways of starting, Student and Staff move by up to 0.6 MAE, and even 30
-  attempts can end on different cuts. The seed is fixed, so
-  pages repeat, but which of two near-equal cuts wins is arbitrary.
-- **Soft shadows are rarely fitted.** Most cards get none, and the halo is
-  left as page colour or picked up by a nearby image.
 - **The word-offset score is sensitive to single OCR slips.** One wide
   merged word in the render's reading can move a page's mean offset by
   0.3px (see the scoring contract).
@@ -740,9 +758,9 @@ Set aside:
 
 1. Checks that fail on the faults listed under *Known failures*, since the
    present scores do not.
-2. A colour split that does not depend on a seed: cut a component only where
-   the pieces fit clearly better than the whole. MAE alone cannot choose,
-   because it rewards boxes that are lost to images.
+2. Fields that share an outline with their button, and marks under 20px
+   (see *Known failures*). Judge box changes by boxes found, not by MAE,
+   which rewards boxes that are lost to images.
 3. Word boxes that leave out a neighbouring icon, digit or word (Teacher's
    "24 >", Student's "Module 3").
 4. Advance widths learned from the picture, "M" first. The registration

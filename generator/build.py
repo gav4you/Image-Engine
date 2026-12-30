@@ -73,13 +73,16 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         timings["verify"] = time.time() - t0 - sum(timings.values())
 
         plate = segment.make_plate(source, glyphs)
-        roots, background, _ = segment.analyze_plate(plate)
+        roots, background, _ = segment.analyze_plate(plate, glyphs)
         bg_css = background.css() if background else "#ffffff"
         timings["segment"] = time.time() - t0 - sum(timings.values())
 
         boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400]))
         busy = segment.texture(plate)
         band = segment.edge_band(list(emit.walk(roots)), plate.shape)
+        def wrong(render):
+            return np.abs(plate.astype(np.int16) - render.astype(np.int16)).max(axis=2) > 12
+
         def owner(box):
             found = emit.inner(roots, box)
             return id(found) if found is not None else None
@@ -90,7 +93,8 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             covered[max(0, y0):y1, max(0, x0):x1] = True
         raster_boxes = segment.raster_regions(plate, boxes_only, busy, band, owner=owner,
                                               covered=covered)
-        raster_boxes = segment.reach_edges(raster_boxes, list(emit.walk(roots)), plate.shape)
+        raster_boxes = segment.reach_edges(raster_boxes, list(emit.walk(roots)), plate.shape,
+                                             wrong=wrong(boxes_only))
         before = count(roots)
         roots = segment.drop_inside_rasters(roots, raster_boxes)
         dropped_boxes = before - count(roots)
@@ -102,13 +106,14 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             roots = segment.nest(everything)
             # A patch can start a few pixels short of a picture (the edge band
             # it skips); without this the page colour shows through the gap.
-            raster_boxes = segment.reach_edges(raster_boxes, list(emit.walk(roots)), plate.shape)
+            raster_boxes = segment.reach_edges(raster_boxes, list(emit.walk(roots)), plate.shape,
+                                             wrong=wrong(boxes_only))
             boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400]))
         grown = segment.grow_rasters(raster_boxes, list(emit.walk(roots)), plate, boxes_only, glyphs)
         if grown != list(raster_boxes):
             raster_boxes = segment.merge_boxes(grown, gap=0, owner=owner)
             roots = segment.drop_inside_rasters(roots, raster_boxes)
-        rasters = [emit.Raster(b, Image.fromarray(plate[b[1]:b[3], b[0]:b[2]])) for b in raster_boxes]
+        rasters = [emit.Raster(b, Image.fromarray(segment.cut_out(plate, b, roots))) for b in raster_boxes]
         timings["rasters"] = time.time() - t0 - sum(timings.values())
 
         browser.load(textfit.font_page())
