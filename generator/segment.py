@@ -308,6 +308,13 @@ def fit_fill(plate, ys, xs, box):
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     centre = coef[0] + coef[1] * (cx - xm) + coef[2] * (cy - ym)
     rate = G @ d
+    # Pixels in one part of the box say nothing about the rest: past them the
+    # colour stays as it is there, however steeply it was changing.
+    along = ((xs + 0.5 - cx) * d[0] + (ys + 0.5 - cy) * d[1]) / length + 0.5
+    lo, hi = float(along.min()), float(along.max())
+    if hi - lo < 0.4:
+        ends = [(tuple(float(v) for v in np.clip(centre + rate * length * (t - 0.5), 0, 255)), t) for t in (lo, hi)]
+        return Fill("linear", mean, math.degrees(theta) % 360, tuple(ends)), resid
     start = tuple(float(v) for v in np.clip(centre - rate * length / 2, 0, 255))
     end = tuple(float(v) for v in np.clip(centre + rate * length / 2, 0, 255))
     return Fill("linear", mean, math.degrees(theta) % 360, (start, end)), resid
@@ -934,6 +941,27 @@ def border_width(plate, c, side, widest=6):
     return width                    # not a line: the box is this colour there
 
 
+def sharp_line(plate, c, side, strong=40, widest=4):
+    """A bright border's own rows on one side: (faint rows outside them, width, colour) or None.
+
+    A line that does not lie on whole pixels is spread over two or three rows,
+    differently on each side. One width and colour for all four sides would
+    draw it too heavy on one side and almost lose it on another.
+    """
+    least = min(c.box[2] - c.box[0], c.box[3] - c.box[1])
+    if c.sides.get(side, c.border)[0] not in range(1, widest) or least < 24 or max(c.radius) > 0.25 * least + 1:
+        return None                 # no line there, or its middle half is not straight
+    lines = [np.median(side_line(plate, c.box, side, -1 - d), axis=0) for d in range(widest + 3)]
+    inside, outside = lines[-1], np.median(side_line(plate, c.box, side, 1), axis=0)
+    force = [min(np.abs(p - inside).max(), np.abs(p - outside).max()) for p in lines[:widest]]
+    if max(force) < strong:
+        return None
+    keep = [d for d, f in enumerate(force) if f >= 0.5 * max(force)]
+    if keep != list(range(keep[0], keep[-1] + 1)) or keep[-1] == widest - 1:
+        return None                 # not one line, or a bar
+    return keep[0], len(keep), tuple(float(v) for v in np.mean([lines[d] for d in keep], axis=0))
+
+
 def add_lines(plate, roots):
     """Lines that run along one side of a box only.
 
@@ -969,8 +997,15 @@ def add_lines(plate, roots):
         if c.kind == "box" and c.area >= 3000 and not any(shared):
             for side in SIDES:
                 bar = accent(plate, c.box, side)
-                if bar:
+                if bar and not (c.border and bar[0] <= c.border[0] + 1):
                     c.sides[side] = bar
+        if c.border and c.kind == "box":
+            for i, side in enumerate(SIDES):
+                line = sharp_line(plate, c, side)
+                if line:
+                    off, width, colour = line
+                    c.box = tuple(v if j != i else v + (off if i < 2 else -off) for j, v in enumerate(c.box))
+                    c.sides[side] = (width, colour)
     for r in roots:
         visit(r)
     return roots
@@ -1837,11 +1872,13 @@ def analyze_plate(plate, glyphs=None):
     containers, background, surfaces = find_containers(plate, lab, zone)
     busy = texture(plate)
     h, w = plate.shape[:2]
+    rooms = []
     for c in containers:
         x0, y0, x1, y1 = c.box
         edge = x0 <= 0 or y0 <= 0 or x1 >= w or y1 >= h
         if c.kind == "region" or (edge and c.area >= 5000 and not c.traced):
             others = np.zeros(plate.shape[:2], bool)
+            room = (0, 0, w, h)
             base = np.array(c.fill.color)
             for o in containers:
                 # Smaller pieces of the same surface (a strip cut off by the
@@ -1853,9 +1890,20 @@ def analyze_plate(plate, glyphs=None):
                     continue
                 if o is not c and not same:
                     ox0, oy0, ox1, oy1 = o.box
+                    if o.traced and ox0 <= x0 + 1 and oy0 <= y0 + 1 and x1 - 1 <= ox1 and y1 - 1 <= oy1:
+                        # The strip lies in this box, so it may not leave it.
+                        line = o.border[0] if o.border else 0
+                        ox0, oy0, ox1, oy1 = ox0 + line, oy0 + line, ox1 - line, oy1 - line
+                        inside = np.zeros_like(others)
+                        inside[max(0, oy0):max(0, oy1), max(0, ox0):max(0, ox1)] = True
+                        others |= ~inside
+                        room = (max(room[0], ox0), max(room[1], oy0), min(room[2], ox1), min(room[3], oy1))
+                        continue
                     others[max(0, oy0):max(0, oy1), max(0, ox0):max(0, ox1)] = True
             others = cv2.dilate(others.astype(np.uint8), np.ones((9, 9), np.uint8)).astype(bool)
             grow(plate, c, busy, others)
+            rooms.append((c, room))
+            c.box = tuple(f(a, b) for f, a, b in zip((max, max, min, min), c.box, room))
             refit_fill(plate, c, busy, others)
             gx0, gy0, gx1, gy1 = c.box
             touch = (gx0 <= 0 or gy0 <= 0, gx1 >= w or gy0 <= 0, gx1 >= w or gy1 >= h, gx0 <= 0 or gy1 >= h)
@@ -1865,6 +1913,8 @@ def analyze_plate(plate, glyphs=None):
             (settle_box if c.traced else snap_box)(plate, c)
     containers = dedupe(containers)
     close_gaps(plate, containers)
+    for c, room in rooms:
+        c.box = tuple(f(a, b) for f, a, b in zip((max, max, min, min), c.box, room))
     owner = owner_map(lab, containers)
     roots = nest(containers)
     flatten_surfaces(plate, containers)
