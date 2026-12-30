@@ -24,6 +24,7 @@ class Raster:
     image: Image.Image
     parent: object = None
     holder: tuple = None          # (container,) or (None,) where it isn't the innermost one
+    paint: str = None             # a CSS background drawn in place of the image
     _uri: str = None
 
     def data_uri(self):
@@ -154,6 +155,9 @@ def container_html(c, depth):
 def raster_html(r, depth):
     ox, oy = origin(r.parent)
     x0, y0, x1, y1 = r.box
+    if r.paint:
+        return ("  " * depth + f'<div class="r" style="left:{px(x0 - ox)};top:{px(y0 - oy)};'
+                f'width:{px(x1 - x0)};height:{px(y1 - y0)};background:{r.paint}"></div>\n')
     return ("  " * depth + f'<img class="r" alt="" src="{r.data_uri()}" style="left:{px(x0 - ox)};'
             f'top:{px(y0 - oy)};width:{px(x1 - x0)};height:{px(y1 - y0)}">\n')
 

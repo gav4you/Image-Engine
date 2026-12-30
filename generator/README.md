@@ -151,7 +151,8 @@ drawing it in the same headless Chrome that scores the page.
    once more. A thin line that runs along a card, the edge of a photo beside
    one or a line that a box covers is still missing there. Each such place
    (`touch_ups`) gets a small image in the box that is seen there, clear where
-   nothing is wrong. A place that takes up more than a quarter of its box is
+   nothing is wrong. A straight line of even colour is drawn by CSS instead
+   (`as_line`), up to 4px thick. A place that takes up more than a quarter of its box is
    left alone, so a box whose fill is off stays a box.
 6. **Fit text.** Canvas metrics at 100px give size, letter spacing, word
    spacing, pen position and baseline analytically. Size and baseline are
@@ -330,10 +331,10 @@ references are unchanged (`sha256sum -c fixtures/SHA256SUMS` passes).
 
 | Page | Kind | MAE | Raster coverage | Text recall | Matched text area | Text offset | Text colour ΔE00 | DOM text chars |
 |---|---|---|---|---|---|---|---|---|
-| Student `21320(7).webp` | generated | **3.519** | 30.3% | **96.4%** | 98.7% | **0.34 px** | **2.10** | 969 |
-| Teacher `21325(7).webp` | generated | **3.905** | 31.3% | **96.8%** | 99.2% | **0.70 px** | **2.25** | 1216 |
-| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.156** | 33.2% | **95.2%** | 95.2% | **0.87 px** | **1.87** | 897 |
-| Staff `21327(1).webp` | engine test artifact (holdout) | **3.866** | 32.4% | **96.2%** | 96.6% | **0.37 px** | **2.11** | 1330 |
+| Student `21320(7).webp` | generated | **3.523** | 30.0% | **96.4%** | 98.7% | **0.34 px** | **2.10** | 969 |
+| Teacher `21325(7).webp` | generated | **3.910** | 31.1% | **96.8%** | 99.2% | **0.70 px** | **2.25** | 1216 |
+| Rabbi `21326(1).webp` | engine test artifact (holdout) | **3.159** | 32.9% | **95.2%** | 95.2% | **0.87 px** | **1.87** | 897 |
+| Staff `21327(1).webp` | engine test artifact (holdout) | **3.870** | 32.2% | **96.2%** | 96.6% | **0.37 px** | **2.11** | 1330 |
 | Student v25 | hand-made prototype | 19.535 | 7.3% | 48.0% | 93.7% | 14.12 px | 4.60 | 1081 |
 | Teacher Go v05 | hand-made prototype | 26.225 | 22.8% | 32.1% | 94.4% | 13.44 px | 5.10 | 1284 |
 
@@ -427,7 +428,7 @@ not read, or were read and then dropped.
 | Narrow faces, typefaces told apart, sharper tracing, new glyph checks | 3.961 / 91.8% | 4.489 / 95.9% | 3.534 / 96.5% | 4.420 / 94.8% |
 | Signs and dashes beside words are text, harder checks on digits | 3.961 / 91.8% | 4.474 / 95.1% | 3.628 / 96.5% | 4.420 / 94.8% |
 | Boxes from edges and outlines instead of a colour split | 3.798 / 96.4% | 4.208 / 96.3% | 3.432 / 95.2% | 4.152 / 96.2% |
-| Touch-ups beside boxes, rings, cards without their shadow | **3.519** / 96.4% | **3.905** / 96.8% | **3.156** / 95.2% | **3.866** / 96.2% |
+| Touch-ups beside boxes, rings, cards without their shadow | **3.523** / 96.4% | **3.910** / 96.8% | **3.159** / 95.2% | **3.870** / 96.2% |
 
 Each cell is MAE / text recall. The start row's recall is rescored with the
 in-line "&" counted, which changes it by up to 0.3 points from the table at
@@ -510,9 +511,14 @@ box was lost. Touch-ups (step 5) draw it. By the same version of the score:
 | The four designs | 127 | 105 | 54 |
 
 Pictures right on the practice pages went from 234 to 248 of 255 and boxes
-from 257 to 258 of 297. On the four designs six cards that had included their
-shadow now end where they should. The price is more image: up to 4 points
-of the frame, 5 on `bulma-index`, in up to 150 small pieces.
+from 257 to 258 of 297. Nearly all of the drop is the touch-ups' doing:
+taken out again, the pages show 167, 208 and 104 faults. They repair what is
+seen, not how the page is built, so words and boxes right stay the same. On the four designs six cards that had included their
+shadow now end where they should. The price is more image: on average 49.0% to 51.1% of the frame on
+the seven pages and 29.5% to 31.5% on the four designs, in up to 150 small
+pieces. (The practice pages went from 13.5% to 13.1%, but only because one
+page had been mostly image.) The touch-ups' own pixels are 0.4% to 1.8% of the
+frame, and 344 of 1805 are CSS lines.
 Touch-ups hide a wrong border or radius instead of correcting it, so a page
 that looks right can still hold a box with a slightly wrong style.
 

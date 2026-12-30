@@ -120,7 +120,9 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         rasters = [emit.Raster(b, Image.fromarray(segment.cut_out(plate, b, roots))) for b in raster_boxes]
         shown = browser.render(emit.document(bg_css, roots, rasters, [], weights=[400], size=size))
         extra = segment.touch_ups(plate, shown, roots, glyphs)
-        rasters += [emit.Raster(b, Image.fromarray(picture), holder=(c,)) for b, c, picture in extra]
+        extra = [emit.Raster(b, Image.fromarray(picture), holder=(c,), paint=segment.as_line(picture))
+                 for b, c, picture in extra]
+        rasters += extra
         timings["rasters"] = time.time() - t0 - sum(timings.values())
 
         browser.load(textfit.font_page())
@@ -172,13 +174,14 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             words=len(words), dropped_words=[(w.text, round(w.match, 3)) for w in dropped],
             lines=len(texts), containers=count(roots), patches=len(patches),
             photo_boxes_dropped=dropped_boxes, rasters=len(raster_boxes), touch_ups=len(extra),
+            touch_up_lines=sum(r.paint is not None for r in extra),
             text_refine_history=[round(v, 3) for v in history],
             word_nudge_history=[round(v, 3) for v in nudge_history], nudged_words=nudged,
             typeface=lettering,
             weights={str(w): sum(t.weight == w for t in texts) for w in weights},
             html_bytes=len(html.encode()),
             raster_boxes=[[int(v) for v in b] for b in raster_boxes],
-            touch_up_boxes=[list(b) for b, _, _ in extra],
+            touch_up_boxes=[list(r.box) for r in extra if r.paint is None],
             container_tree=tree(roots),
             seconds={k: round(v, 2) for k, v in timings.items()},
         )

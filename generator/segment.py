@@ -2184,6 +2184,28 @@ def touch_ups(plate, shown, roots, glyphs=None, weak=12, plain=24, least=360, lo
     return out
 
 
+def as_line(picture, thick=4, short=12, tol=10, share=0.9):
+    """The CSS background that draws a touch-up which is a straight line of even colour, or None."""
+    h, w = picture.shape[:2]
+    if min(h, w) > thick or max(h, w) < short:
+        return None
+    if h > w:
+        picture = picture.transpose(1, 0, 2)
+    pixels, clear = picture[..., :3].astype(np.float32), picture[..., 3] == 0
+    if clear.mean() > 1 - share:
+        return None
+    rows = [np.median(row[~gone], axis=0) if not gone.all() else None for row, gone in zip(pixels, clear)]
+    if any(r is None for r in rows):
+        return None
+    off = np.abs(pixels - np.array(rows)[:, None]).max(axis=2) > tol
+    if (off & ~clear).mean() > 1 - share:
+        return None
+    if len(rows) == 1:
+        return rgb(rows[0])
+    stops = ", ".join(f"{rgb(c)} {i}px {i + 1}px" for i, c in enumerate(rows))
+    return f"linear-gradient({'to right' if h > w else 'to bottom'}, {stops})"
+
+
 def cut_out(plate, box, roots):
     """The picture in a box, without the boxes that lie on top of it.
 

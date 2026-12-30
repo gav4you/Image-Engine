@@ -763,6 +763,21 @@ class TouchUpTests(unittest.TestCase):
                          [((60, 303, 700, 304), None), ((102, 120, 103, 280), self.card)])
         np.testing.assert_array_equal(self.mend(found), self.plate)
 
+    def test_a_straight_line_of_one_colour_is_drawn_by_css(self):
+        picture = np.zeros((2, 90, 4), np.uint8)
+        picture[0], picture[1] = (200, 150, 40, 255), (120, 90, 20, 255)
+        self.assertEqual(segment.as_line(picture[:1]), segment.rgb((200, 150, 40)))
+        for turned, way in ((picture, "to bottom"), (picture.transpose(1, 0, 2), "to right")):
+            self.assertEqual(segment.as_line(turned), f"linear-gradient({way}, {segment.rgb((200, 150, 40))} 0px 1px, "
+                                                      f"{segment.rgb((120, 90, 20))} 1px 2px)")
+        fades = picture.copy()
+        fades[..., :3] = np.linspace(0, 200, 90)[None, :, None]
+        self.assertIsNone(segment.as_line(fades))
+        self.assertIsNone(segment.as_line(np.full((20, 90, 4), 255, np.uint8)))
+        line = emit.Raster((10, 20, 100, 21), None, paint="#c89628")
+        self.assertIn("background:#c89628", emit.document("#fff", [], [line], []))
+        self.assertNotIn("<img", emit.document("#fff", [], [line], []))
+
     def test_a_slanted_line_is_cut_into_small_pictures(self):
         cv2.line(self.plate, (600, 100), (1200, 700), (200, 150, 40), 2)
         found = segment.touch_ups(self.plate, self.shown, [self.card])
@@ -1923,6 +1938,8 @@ class RoundTripTest(unittest.TestCase):
         # 5px away: the picture must reach it, or the page shows in between.
         patch = segment.Container((700, 405, 1000, 480), segment.Fill("solid", (218, 221, 226)),
                                   kind="patch")
+        line = ((1100, 300, 1300, 301), None, np.full((1, 200, 4), (200, 150, 40, 255), np.uint8))
+        speck = ((1100, 320, 1120, 340), None, np.full((20, 20, 4), (200, 150, 40, 255), np.uint8))
         with tempfile.TemporaryDirectory() as tmp, Browser() as browser:
             browser.load(self.PAGE.format(fonts=emit.font_faces([400, 700])))
             design = browser.capture().copy()
@@ -1942,9 +1959,14 @@ class RoundTripTest(unittest.TestCase):
                 seen.append(wrong[405:480, 700:1000].mean())
                 return reach(*args, wrong=wrong, **kw)
             with mock.patch.object(segment, "patch_containers", return_value=[patch]), \
-                    mock.patch.object(segment, "reach_edges", reach_edges):
-                _, report = build(path, None, browser=browser, log=lambda *_: None)
+                    mock.patch.object(segment, "reach_edges", reach_edges), \
+                    mock.patch.object(segment, "touch_ups", return_value=[line, speck]):
+                html, report = build(path, None, browser=browser, log=lambda *_: None)
 
+        # Only touch-ups that are images are listed; the line is drawn by CSS.
+        self.assertEqual(report["touch_up_boxes"], [[1100, 320, 1120, 340]])
+        self.assertEqual((report["touch_ups"], report["touch_up_lines"]), (2, 1))
+        self.assertEqual(html.count('<img class="r"'), report["rasters"] + 1)
         # The page is drawn again with the patch before the pictures reach for it.
         self.assertEqual([round(float(v), 1) for v in seen], [0.0, 1.0])
         low = [b for b in report["raster_boxes"] if b[3] > 500]
