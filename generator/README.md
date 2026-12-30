@@ -179,7 +179,8 @@ drawing it in the same headless Chrome that scores the page.
    lies beneath it (`lift`), so the button's own colour is seen, and can be
    changed. Pictures with an area above 100 by 100
    pixels are left as they are, and so are most photos with a plain margin, but
-   some small round ones are made clear too and would fade on another colour.
+   a few small ones are made clear too and would fade on another colour. A
+   picture that lies over an earlier one also stays as it is.
    The page is then drawn with boxes and images and compared with the plate
    once more. A thin line that runs along a card, the edge of a photo beside
    one or a line that a box covers is still missing there. Each such place
