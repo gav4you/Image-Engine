@@ -729,6 +729,13 @@ class BoxTests(unittest.TestCase):
         img[130:250, 120:260] = cv2.resize(photo, (140, 120), interpolation=cv2.INTER_CUBIC)
         self.assertEqual(segment.lift(img, (100, 110, 280, 270), [], canvas((255, 255, 255))).shape[2], 3)
 
+    def test_a_part_of_a_photo_is_not_lifted(self):
+        img = canvas((40, 40, 40))
+        img[100:300, 100:260] = 42                       # dark, almost the page's colour
+        img[180:220, 150:200] = 200
+        self.assertTrue(np.array_equal(segment.lift(img, (100, 100, 260, 300), [], canvas((40, 40, 40))),
+                                       img[100:300, 100:260]))
+
     def test_small_tiles_badges_and_rings_are_boxes(self):
         big = canvas((255, 255, 255), size=(3456, 6144))
         def disc(x, y, r, colour):

@@ -2508,7 +2508,7 @@ def lying_over(roots, box):
             yield c
 
 
-def lift(plate, box, roots, beneath, same=12, share=0.15, loose=3):
+def lift(plate, box, roots, beneath, same=12, share=0.15, loose=3, largest=100 * 100):
     """The picture in a box, see-through where it shows what lies beneath it.
 
     The picture of an icon also holds the colour of its button. Then the button is
@@ -2517,6 +2517,8 @@ def lift(plate, box, roots, beneath, same=12, share=0.15, loose=3):
     """
     picture = cut_out(plate, box, roots)
     x0, y0, x1, y1 = box
+    if (x1 - x0) * (y1 - y0) > largest:
+        return picture                  # part of a photo: `loose` would wash out its dark places
     under = beneath[y0:y1, x0:x1].astype(np.float32)
     off = picture.astype(np.float32) - under
     far = np.abs(off).max(axis=2)

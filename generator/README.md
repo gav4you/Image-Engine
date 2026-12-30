@@ -177,7 +177,8 @@ drawing it in the same headless Chrome that scores the page.
    photo is not there twice. An icon lies the other way round: its crop also
    holds the colour of its button. It becomes clear where it shows just what
    lies beneath it (`lift`), so the button's own colour is seen, and can be
-   changed. A photo with a plain margin is left as it is.
+   changed. A photo with a plain margin and pictures
+   larger than 100 by 100 pixels are left as they are.
    The page is then drawn with boxes and images and compared with the plate
    once more. A thin line that runs along a card, the edge of a photo beside
    one or a line that a box covers is still missing there. Each such place
