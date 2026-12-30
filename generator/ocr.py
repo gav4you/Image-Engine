@@ -45,6 +45,7 @@ class Word:
     snapped: bool = False # the box is already tight around the glyphs
     light: bool = None    # whether its ink is lighter than the background, where known
     match: float = None   # synthesis correlation from textfit.verify_words
+    rule: object = None   # the line under or through it, a rules.Rule
 
 
 @dataclass

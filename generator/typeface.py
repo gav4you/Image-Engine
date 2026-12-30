@@ -52,10 +52,14 @@ MIN_SAMPLES = 1    # samples a character needs before its outline is replaced
 MIN_MASS = 1.0     # and their weight, in 12px-sample units (size/12 squared)
 MIN_OWN = 0.5      # and in a line's own lettering, where nothing else is averaged in
 OWN_DIGIT = 16     # px; text size from which a line has digits of its own
+SMALL = (0.6, 0.93)  # a small capital's height against a capital's
+SMALLEST = 8       # px; how high a first letter must be for that
+SMALLER = "\0"      # after a character: its small capital
+APOSTROPHES = "'\u2019"
 SHORTER = 0.85     # and there, how much of the letter's height it must have
 PIXEL = 0.5        # px; blur of a drawn glyph: the pixel grid, and reading between pixels
 SHARPEN = 3        # rounds of undoing it
-LEVELS = (0.5, 0.4, 0.3)   # coverage traced as the outline: the first that gives a sound letter
+LEVELS = (0.5, 0.4, 0.3, 0.22) # coverage traced as the outline: the first that gives a sound letter
 OUTLIER = 2.5      # samples whose registered error exceeds this many medians are dropped
 SHARE = 0.25       # a kept part must lie this much on the IESans glyph laid on the template
 SPECK = 0.08       # and be at least this large against the glyph's largest part
@@ -85,6 +89,15 @@ LARGE = 28         # px; except in a line this large, where a pixel's shift mean
 EXEMPLARS = 10     # lines of a group that a line too short to tell is compared with
 SHARED = 3         # and how many letters they must share to tell
 LONGEST = 100      # lines of a weight that are all compared with each other
+FINE = 4           # places per pixel at which a letter is looked for (`place`)
+REACH = 0.45       # em; how far from its pen
+STRETCH = 0.2      # share of a letter's ink that a gap a tenth of an em off must win
+ASIDE = 0.02       # and the same for the word's first letter
+WIDER = (1.0, 0.65, 0.75, 0.87, 1.15, 1.3, 1.5)   # widths of a letter that are tried, the last for these only
+ROUND = "CDGOQ"
+WIDER_COST = 0.15  # and what another one than the font's must win, as a share of its ink
+CLAIM = 0.05       # em; what a letter may claim beyond the place where it touches the next
+BLANK = 0.35       # px of ink; a column with less is a gap between letters
 FULL_CONTRAST = 80.0   # ink-to-plate distance (RGB) at which a pixel counts fully
 
 POSITIONS_JS = r"""
@@ -135,6 +148,10 @@ class Sample:
     line: tuple = ()            # its line: left, top and text size
     word: int = 0               # its word, counted over the page
     doubtful: bool = False      # looks like another letter (`misread`)
+    moved: float = 0.0          # px from the page's pen to where the picture has it (`place`)
+    wide: float = 1.0           # and its width there against the font's
+    apart: bool = False         # no ink joins it to its neighbours
+    small: float = 1.0          # a small capital's size against its line's; `size` is its own
     shift: tuple = (0.0, 0.0)   # registration, px: picture glyph sits here relative to the template
     error: float = 0.0
 
@@ -153,6 +170,8 @@ class Template:
     size: float = 0.0       # px, the smallest sample kept
     singles: list = field(default_factory=list)   # one Template per sample, where two or three disagree
     plain: np.ndarray = None   # the coverage before `sharpen`
+    wide: float = 1.0       # the letter's width against the font's
+    apart: bool = False     # all of its samples stand alone in their columns
 
 
 def positions(browser):
@@ -172,8 +191,207 @@ def positions(browser):
             lo = left - 0.25 * width if i == 0 else (left + chars[i - 1][2]) / 2 - 0.15 * width
             hi = right + (0.25 if i + 1 == len(chars) else 0.15) * width
             out.append(Sample(ch, node["weight"], size, left, node["baseline"],
-                              tuple(node["color"]), lo, hi, tuple(node["line"]), word))
+                              tuple(map(float, node["color"])), lo, hi, tuple(node["line"]), word))
     return out
+
+
+@functools.lru_cache(maxsize=4096)
+def drawn_glyph(face, char, size):
+    """A glyph's coverage on pixel rows and FINE columns a pixel, its first column (px from the pen) and row."""
+    pen = ImageFont.truetype(io.BytesIO(face.ttf), size=size * FINE)
+    left, up, down, wide = (int(np.ceil(k * size)) for k in (0.4, 1.2, 0.5, 2.0))
+    img = Image.new("L", (wide * FINE, (up + down) * FINE), 0)
+    ImageDraw.Draw(img).text((left * FINE, up * FINE), char, font=pen, anchor="ls", fill=255)
+    ink = (np.asarray(img, np.float32) / 255).reshape(up + down, FINE, -1).mean(axis=1)
+    ink = cv2.blur(ink, (FINE, 1), borderType=cv2.BORDER_CONSTANT)
+    ys, xs = np.nonzero(ink.any(axis=1))[0], np.nonzero(ink.any(axis=0))[0]
+    if not len(xs):
+        return None
+    return ink[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1], xs[0] / FINE - left, int(ys[0]) - up
+
+
+def place(word, maps, face):
+    """Per letter of a word: how many px it stands from its pen in the design, and how wide it is there.
+
+    The page spaces a word's letters evenly, and the design doesn't: a
+    typeface with wide "i"s puts the others three pixels away. Then a letter is
+    looked for on its neighbour, and what is traced there is wrong. So all the
+    letters of a word are laid on its ink at once. Of all their places, those
+    win that leave the least ink unexplained, where a gap that differs from the
+    page's costs something too (STRETCH). It is the shortest path through the
+    letters, each at any place within REACH. The width is a share of the
+    font's (WIDER).
+    """
+    alpha, size = maps[word[0].colour][0], word[0].size
+    reach = int(np.ceil(REACH * size * FINE))
+    steps = np.arange(-reach, reach + 1)
+    gains, wides, inks = [], [], []
+    for s in word:
+        glyph = drawn_glyph(face, s.char, round(s.size, 2))
+        if glyph is None:
+            gains.append(np.zeros(len(steps)))
+            wides.append(np.zeros(len(steps), int))
+            continue
+        plain, gx, gy = glyph
+        h, full, each = len(plain), float((plain ** 2).sum()) / FINE, []
+        reached = reach / FINE + 0.2 * size
+        x0 = int(np.floor(s.pen + gx - reached)) - 2
+        x1 = int(np.ceil(s.pen + gx + plain.shape[1] / FINE + reached)) + 3
+        seen = np.zeros((h + 2, x1 - x0), np.float32)       # a pixel higher and lower too
+        y = round(s.baseline) + gy - 1
+        top, foot = max(y, 0), min(y + h + 2, alpha.shape[0])
+        left, right = max(x0, 0), min(x1, alpha.shape[1])
+        if top < foot and left < right:
+            seen[top - y:foot - y, left - x0:right - x0] = np.clip(alpha[top:foot, left:right], 0, 1)
+        seen = cv2.blur(np.repeat(seen, FINE, axis=1), (FINE, 1))
+        for wide in WIDER:
+            w = max(1, round(plain.shape[1] * wide))
+            ink = cv2.resize(plain, (w, h), interpolation=cv2.INTER_AREA if wide < 1 else cv2.INTER_LINEAR)
+            at = np.round((s.pen + gx - x0) * FINE + (plain.shape[1] - w) / 2).astype(int) + steps
+            # The squared error that drawing the glyph there takes away.
+            gain = 2 * cv2.matchTemplate(seen, ink, cv2.TM_CCORR).max(axis=0) / FINE - (ink ** 2).sum() / FINE
+            costs = np.inf if wide == WIDER[-1] and s.char not in ROUND else WIDER_COST if wide != 1 else 0
+            each.append(gain[np.clip(at, 0, len(gain) - 1)] - costs * full)
+        gains.append(np.max(each, axis=0))
+        wides.append(np.argmax(each, axis=0))
+        inks.append(full)
+    if not inks:
+        return [(0.0, 1.0)] * len(word)
+    tenths = steps / FINE / (0.1 * size)
+    cost = STRETCH * np.mean(inks) * (tenths[:, None] - tenths[None, :]) ** 2
+    total, back = gains[0] - ASIDE * np.mean(inks) * tenths ** 2, []
+    for gain in gains[1:]:
+        ways = total[None, :] - cost
+        back.append(ways.argmax(axis=1))
+        total = ways.max(axis=1) + gain
+    path = [int(total.argmax())]
+    for came in back[::-1]:
+        path.append(int(came[path[-1]]))
+    return [(float(steps[i]) / FINE, WIDER[w[i]]) for i, w in zip(path[::-1], wides)]
+
+
+def columns(alpha, word):
+    """The ink in each pixel column of the page, in the rows of a word."""
+    size, base = word[0].size, round(word[0].baseline)
+    rows = alpha[max(base - round(0.8 * size), 0):max(base + round(0.25 * size), 0)]
+    return np.clip(rows, 0, 1).sum(axis=0) if len(rows) else np.zeros(alpha.shape[1], np.float32)
+
+
+def gap(ink, left, right, after=0.0):
+    """Where two letters part, of which one ends near x `left` and the next begins near `right`, and whether a gap does.
+
+    The first of them begins at `after`, and it is at least a pixel wide.
+    """
+    middle = (left + right) / 2
+    first, last = int(max(np.floor(min(left, right) - 1), np.ceil(after + 0.5), 0)), int(min(np.ceil(max(left, right) + 1), len(ink)))
+    if last - first < 1:
+        return max(middle, after + 1), False
+    part = ink[first:last]
+    at = np.nonzero(part <= part.min() + 0.1)[0] + first + 0.5
+    x = float(at[np.abs(at - middle).argmin()])
+    if part.min() > BLANK:
+        return x, False
+    # The middle of the blank that x lies in.
+    a = b = int(x)
+    while a > first and ink[a - 1] <= BLANK:
+        a -= 1
+    while b + 1 < last and ink[b + 1] <= BLANK:
+        b += 1
+    return (a + b + 1) / 2, True
+
+
+def after_first(word):
+    """The samples of a word's capitals that follow another one, or [] where it holds other letters.
+
+    The same ones as in `build_font`: an apostrophe may stand between the two, but no other sign.
+    """
+    if any(s.char.isalpha() and not s.char.isupper() for s in word):
+        return []
+    out = []
+    for i, s in enumerate(word[1:], 1):
+        before = word[i - 1] if word[i - 1].char not in APOSTROPHES or i < 2 else word[i - 2]
+        if s.char.isupper() and before.char.isupper():
+            out.append(s)
+    return out
+
+
+def small_capitals(words, maps, faces):
+    """Finds the lines whose words go on in smaller capitals after the first letter; gives those letters their size.
+
+    Such a line is taken for one only where every word of it does.
+    """
+    lines = defaultdict(list)
+    for word in words:
+        lines[word[0].line, word[0].colour].append(word)
+    for group in lines.values():
+        shares = []
+        for word in group:
+            rest, first = after_first(word), word[0]
+            if not rest:
+                if any(s.char.islower() for s in word):
+                    break
+                continue
+            if not all(s.char.isalpha() or s.char in APOSTROPHES + ".,:" for s in word):
+                continue                    # a bracket or a digit is as high as the first letter
+            box, size = faces[first.weight].box(first.char), first.size
+            wide = (box[2] - box[0]) * size / faces[first.weight].upem if box else 0.6 * size
+            base = round(first.baseline)
+            left, right = max(int(first.lo), 0), int(np.ceil(word[-1].hi))
+            ink = np.clip(maps[first.colour][0][max(base - round(1.1 * size), 0):base, left:right], 0, 1)
+            rows = ink.max(axis=1, initial=0)
+            foot = np.flatnonzero(rows >= 0.5)[-1:]
+            if not len(foot):
+                break
+            # What stands above a blank row isn't the word's.
+            over = np.flatnonzero(rows[:foot[0]] < BLANK)[-1:]
+            ink[:over[0] + 1 if len(over) else 0] = 0
+            on = np.flatnonzero((ink >= 0.5).any(axis=0))
+
+            def high(part):
+                rows = part.max(axis=1, initial=0)
+                top = np.flatnonzero(rows >= 0.5)
+                return len(rows) - top[0] + (rows[top[0] - 1] if top[0] else 0) if len(top) else 0
+            # Its first letter may be wider than the font's, but hardly ever takes up more than half.
+            one = high(ink[:, on[0]:on[0] + max(round(0.7 * wide), 1)])
+            others = high(ink[:, int(0.45 * on[0] + 0.55 * on[-1]):on[-1] + 1])
+            if one < SMALLEST or not SMALL[0] <= others / one <= SMALL[1] or one - others < 1.5:
+                break
+            shares.append(others / one)
+        else:
+            if shares:
+                share = float(np.median(shares))
+                for s in (s for word in group for s in after_first(word)):
+                    s.small, s.size = share, s.size * share
+
+
+def settle(samples, maps, faces):
+    """Moves each sample's pen, and the columns it may claim, to where the design has the letter."""
+    words = defaultdict(list)
+    for s in samples:
+        words[s.word].append(s)
+    drawn_glyph.cache_clear()               # it holds the faces of the last page
+    small_capitals(list(words.values()), maps, faces)
+    for word in words.values():
+        if len(word) == 1:                  # its ink box has placed it
+            continue
+        face, ends = faces[word[0].weight], []
+        for s, (dx, wide) in zip(word, place(word, maps, face)):
+            s.moved, s.pen, s.wide = dx, s.pen + dx, wide
+            x0, _, x1, _ = face.box(s.char) or (0, 0, face.upem / 5, 0)
+            k = s.size / face.upem
+            middle, half = s.pen + k * (x0 + x1) / 2, k * wide * (x1 - x0) / 2
+            ends.append((middle - half, middle + half))
+        size = word[0].size
+        ink = columns(maps[word[0].colour][0], word)
+        cuts = [(ends[0][0] - 0.25 * size, True)]
+        for (_, left), (right, _) in zip(ends, ends[1:]):
+            cuts.append(gap(ink, left, right, cuts[-1][0]))
+        cuts.append((ends[-1][1] + 0.25 * size, True))
+        for s, (lo, alone), (hi, too) in zip(word, cuts, cuts[1:]):
+            s.apart = alone and too
+            slack = 0 if s.apart else CLAIM * size
+            s.lo, s.hi = lo - (0 if alone else slack), hi + (0 if too else slack)
+    return samples
 
 
 def alpha_map(source, plate, colour):
@@ -342,7 +560,8 @@ def templates(samples, maps, faces):
             return Template(char, weight, coverage, support, origin, len(kept),
                             sum(map(weight_of, kept)), dropped,
                             float(np.median([s.error for s in kept])) if len(kept) > 1 else 0.0,
-                            min(s.size for s in kept), plain=plain)
+                            min(s.size for s in kept), plain=plain,
+                            wide=float(np.median([s.wide for s in kept])), apart=all(s.apart for s in kept))
 
         mean = average(kept, len(group) - len(kept))
         if 1 < len(kept) < 4 and mean.spread > DISAGREE:
@@ -484,6 +703,7 @@ def tell_apart(browser, html, source, plate, texts, fitted):
         data = fitted.get(weight) or (emit.FONTS / f"IESans-{weight}.woff2").read_bytes()
         face = Face(weight, data)
         keys = [k for k in lines if k[0] == weight]
+        settle([s for k in keys for s in lines[k]], maps, {weight: face})
         for key, kind in zip(keys, kinds_of([sketch(lines[k], maps, face) for k in keys], face.upem)):
             if kind:
                 renamed[key] = emit.face_weight(weight, 0, kind)
@@ -538,7 +758,9 @@ def glyph_mask(t, region, up=2, level=LEVELS[0], trim=True):
     near = np.zeros_like(mask)
     if len(ys):
         below = FAR + (HANG if t.char in HANGS else 0)
-        near[max(ys.min() - FAR, 0):ys.max() + below + 1, max(xs.min() - FAR, 0):xs.max() + FAR + 1] = 1
+        # Beside a letter that stands alone there is no neighbour's ink, but the long feet of some typefaces.
+        aside = near.shape[1] if t.apart else FAR
+        near[max(ys.min() - FAR, 0):ys.max() + below + 1, max(xs.min() - aside, 0):xs.max() + aside + 1] = 1
     if trim:
         mask &= near
     n, lab = cv2.connectedComponents(mask, connectivity=8)
@@ -751,6 +973,10 @@ def outline(t, face, drift=0.0):
     how many cells down the face's letters lie as a rule (`drift_of`).
     """
     stock = face.coverage(t.char, t.origin, t.coverage.shape)
+    if t.wide != 1:
+        x0, _, x1, _ = face.box(t.char)
+        middle = ((x0 + x1) / 2 - t.origin[0]) / CELL
+        stock = cv2.warpAffine(stock, np.float32([[t.wide, 0, middle * (1 - t.wide)], [0, 1, 0]]), stock.shape[::-1])
     # Resized, a "9" can lie on a "6". A wrong digit is worse than a plain one.
     for lay in (aligned,) if t.char in DIGITS else (aligned, rescaled):
         for coverage in (t.coverage, t.plain):
@@ -768,7 +994,7 @@ def foot(mask, stock):
     return (mine[-1] + 1) / 2 - (theirs[-1] + 1) if len(mine) and len(theirs) else np.inf
 
 
-def drift_of(found, face):
+def drift_of(found, face, least=5):
     """How many cells below the page's letters the design's lie, over all of a face's templates.
 
     A line's baseline comes from its ink, so a "J" that hangs below it puts
@@ -780,7 +1006,7 @@ def drift_of(found, face):
         if t.char.isalnum() and t.char not in HANGS:
             stock = face.coverage(t.char, t.origin, t.coverage.shape)
             feet.append(foot(glyph_mask(t, aligned(stock, t.coverage, MARGIN // CELL)[0])[0], stock))
-    middle = float(np.median(feet)) if len(feet) >= 5 else 0.0
+    middle = float(np.median(feet)) if len(feet) >= least else 0.0
     return middle if np.mean([abs(d - middle) <= 3 for d in feet] or [0]) >= 0.6 else 0.0
 
 
@@ -840,11 +1066,27 @@ def kerning(font, left, right):
     return 0
 
 
-def build_font(face, outlines, only=None, gaps=None):
+def scaled_glyph(font, name, share):
+    """Adds a copy of a glyph at a share of its size to `font`, as a small capital; returns its name."""
+    glyf, new, pen = font["glyf"], f"{name}.small", TTGlyphPen(None)
+    whole = DecomposingRecordingPen(font.getGlyphSet())      # an accented letter is made of two others
+    font.getGlyphSet()[name].draw(whole)
+    whole.replay(TransformPen(pen, (share, 0, 0, share, 0, 0)))
+    font.setGlyphOrder(font.getGlyphOrder() + [new])
+    glyf[new] = pen.glyph()
+    glyf[new].recalcBounds(glyf)
+    font["hmtx"][new] = (round(font["hmtx"][name][0] * share), getattr(glyf[new], "xMin", 0))
+    return new
+
+
+def build_font(face, outlines, only=None, gaps=None, advances=None, small=1.0):
     """IESans with the given outlines (char -> contours), hinting removed, renamed.
 
     With `only`, the font holds just those characters. `gaps` moves the second
-    character of each pair that much further from the first.
+    character of each pair that much further from the first. `advances` holds
+    the characters that take up another width than the face's. With `small`,
+    capitals after a word's first letter are drawn at that share of their size;
+    in the pairs, such a one is written with SMALLER after it.
     """
     font = TTFont(io.BytesIO(face.data), recalcTimestamp=False)
     glyf = font["glyf"]
@@ -860,7 +1102,7 @@ def build_font(face, outlines, only=None, gaps=None):
         g = pen.glyph()
         glyf[name] = g
         g.recalcBounds(glyf)
-        font["hmtx"][name] = (font["hmtx"][name][0], g.xMin)
+        font["hmtx"][name] = ((advances or {}).get(char, font["hmtx"][name][0]), g.xMin)
     if only:
         only = {c for c in only if ord(c) in face.cmap}
         options = subset.Options()
@@ -870,16 +1112,29 @@ def build_font(face, outlines, only=None, gaps=None):
         cut = subset.Subsetter(options)
         cut.populate(unicodes=map(ord, only))
         cut.subset(font)
+    names = {c: face.cmap[ord(c)] for c in sorted(only or ())}
+    pairs = []
     if gaps:
         # All pairs of these characters, since the new table takes the old one's place.
-        rules = []
-        for a in only:
-            for b in only:
-                value = round(kerning(font, face.cmap[ord(a)], face.cmap[ord(b)]) + gaps.get((a, b), 0))
+        keys = [*names, *(c + SMALLER for c in names if small < 1 and c.isupper())]
+        for a in keys:
+            for b in keys:
+                value = round(kerning(font, names[a[0]], names[b[0]]) + gaps.get((a, b), 0))
                 if value:
-                    rules.append(f"pos {face.cmap[ord(a)]} {face.cmap[ord(b)]} {value};")
-        if rules:
-            addOpenTypeFeaturesFromString(font, f"feature kern {{ {' '.join(rules)} }} kern;", tables=["GPOS"])
+                    pairs.append((a, b, value))
+    capitals = [c for c in names if c.isupper()] if small < 1 else []
+    if capitals:
+        for c in capitals:
+            names[c + SMALLER] = scaled_glyph(font, names[c], small)
+        every = " ".join(names[k] for k in names if k[0].isupper())
+        plain, marks = " ".join(names[c] for c in capitals), " ".join(names[c] for c in APOSTROPHES if c in names)
+        features = "lookup smaller {" + " ".join(f"sub {names[c]} by {names[c + SMALLER]};" for c in capitals) \
+                   + f"}} smaller; feature ccmp {{ sub [{every}] [{plain}]' lookup smaller;" \
+                   + (f" sub [{every}] [{marks}] [{plain}]' lookup smaller;" if marks else "") + " } ccmp;"
+        addOpenTypeFeaturesFromString(font, features, tables=["GSUB"])
+    if pairs:
+        rules = " ".join(f"pos {names[a]} {names[b]} {value};" for a, b, value in pairs)
+        addOpenTypeFeaturesFromString(font, f"feature kern {{ {rules} }} kern;", tables=["GPOS"])
     return finish(font, face.weight)
 
 
@@ -1132,6 +1387,7 @@ def rebuild(browser, html, source, plate, fitted=None, texts=()):
         if s.colour not in maps:
             maps[s.colour] = alpha_map(src, plt, s.colour)
     faces = {w: Face(w, fitted.get(w)) for w in sorted({s.weight for s in samples})}
+    settle(samples, maps, faces)
     doubtful = misread(samples, maps)
     whole = defaultdict(str)
     for s in samples:
@@ -1162,30 +1418,34 @@ def rebuild(browser, html, source, plate, fitted=None, texts=()):
         report["replaced"][str(weight)] = "".join(sorted(chars))
     lines = defaultdict(lambda: defaultdict(list))
     for i, s in enumerate(samples if texts else ()):
-        lines[s.line][s.weight].append(s)
+        lines[s.line, s.colour][s.weight].append(s)
         s.doubtful = i in doubtful
     names, moves, report["own_letters"] = {}, {}, {}
-    for line, by_weight in lines.items():
+    # A line's words in another colour have letters of their own: code in a sentence is in another typeface.
+    for (line, colour), by_weight in lines.items():
         traced_here = {}
         for weight, group in by_weight.items():
-            own, gaps, starts = own_letters(group, maps, faces[weight], outlines[weight], drift[weight])
+            own, gaps, starts, advances = own_letters(group, maps, faces[weight], outlines[weight], drift[weight])
             moves.update({(line, word): x for word, x in starts.items()})
-            traced_here[weight] = group, own, gaps
+            traced_here[weight] = group, own, gaps, advances
         # All weights of the line or none: a browser draws a weight that a
         # family lacks in one that it has.
-        if any(own or gaps for _, own, gaps in traced_here.values()):
-            family = names[line] = f"L{len(names) + 1}"
-            for weight, (group, own, gaps) in traced_here.items():
+        small = min(s.small for group in by_weight.values() for s in group)
+        if small < 1 or any(own or gaps for _, own, gaps, _ in traced_here.values()):
+            family = names[line, colour] = f"L{len(names) + 1}"
+            for weight, (group, own, gaps, advances) in traced_here.items():
                 page = Face(weight, fonts[weight]) if weight in fonts else faces[weight]
-                fonts[family, weight] = build_font(page, own, {s.char for s in group}, gaps)
+                fonts[family, weight] = build_font(page, own, {s.char for s in group}, gaps, advances, small)
                 report["own_letters"][f"{family} {weight}"] = "".join(sorted(own))
     for t in texts:
-        line = line_of(t, lines)
-        t.family = names.get(line, "")
-        words = sorted({s.word for group in lines.get(line, {}).values() for s in group})
+        line = line_of(t, {line for line, _ in lines})
+        words = {s.word: s.colour for (at, _), groups in lines.items() if at == line
+                 for group in groups.values() for s in group}
+        t.family = names.get((line, tuple(float(round(v)) for v in t.runs[0][1])), "")
         if t.spans and len(words) == len(t.words):
+            t.families = [names.get((line, words[w]), "") for w in sorted(words)]
             t.nudges = [(dx + moves.get((line, word), 0.0), dy, k)
-                        for word, (dx, dy, k) in zip(words, t.nudges or [(0.0, 0, 1.0)] * len(words))]
+                        for word, (dx, dy, k) in zip(sorted(words), t.nudges or [(0.0, 0, 1.0)] * len(words))]
     return fonts, report
 
 
@@ -1230,7 +1490,8 @@ def height(contours):
 
 
 def own_letters(samples, maps, face, shared, drift):
-    """One line's own lettering: ({character: contours}, {pair: font units closer or wider}, {word: px}).
+    """One line's own lettering: ({character: contours}, {pair: font units closer or wider}, {word: px},
+    {character: advance}).
 
     `shared` holds the outlines that the face has for all of its lines; a
     letter that can't be traced here keeps that one. The design's letters don't
@@ -1238,8 +1499,11 @@ def own_letters(samples, maps, face, shared, drift):
     this line, and each word starts where its first letter does.
     """
     copies = [replace(s) for s in samples]
-    own = {}
-    for t in templates([c for c in copies if not c.doubtful], maps, {face.weight: face}):
+    own, high = {}, {}          # its height against the face's letter, and against IESans's
+    found = templates([c for c in copies if not c.doubtful], maps, {face.weight: face})
+    # A "J" that hangs below its line makes the whole line's size too large and its baseline too low.
+    drift = drift_of(found, face) or drift
+    for t in found:
         # The flag of a small "1" can get lost, and then it is an "l".
         if t.mass < MIN_OWN or (t.char in DIGITS and (t.singles or t.size < OWN_DIGIT)):
             continue
@@ -1247,13 +1511,24 @@ def own_letters(samples, maps, face, shared, drift):
             contours = alone(t, [c for c in copies if c.char == t.char and not c.doubtful], maps, face, drift)
         else:
             contours = outline(t, face, drift)
+        if not contours and not t.singles and t.char.isalpha():
+            # One of the line's words can stand higher than the others.
+            for word in {c.word for c in copies if c.char == t.char}:
+                near = {c.char for c in copies if c.word == word and c.char.isalpha()}
+                its = drift_of([o for o in found if o.char in near], face, least=3)
+                contours = contours or (outline(t, face, its) if its else None)
         # A small letter can lose a faint part, and a "y" without its tail is a "v".
-        usual = shared.get(t.char)
-        usual = height(usual) if usual else np.subtract(*face.box(t.char)[3::-2])
-        if contours and height(contours) >= SHORTER * usual:
+        if contours:
+            plain = np.subtract(*face.box(t.char)[3::-2])
+            usual = shared.get(t.char)
             own[t.char] = contours
+            high[t.char] = np.array([height(contours) / (height(usual) if usual else plain), height(contours) / plain])
+    as_a_rule = np.minimum(np.median(list(high.values()), axis=0), 1.0) if len(high) >= 5 else 1.0
+    own = {char: contours for char, contours in own.items() if (high[char] >= SHORTER * as_a_rule).any()}
     k = [s.size / face.upem for s in samples]
     off, ends = [], []
+    inner = [0 < i < len(samples) - 1 and samples[i - 1].word == s.word == samples[i + 1].word
+             for i, s in enumerate(samples)]
     for s, c, scale in zip(samples, copies, k):
         points = own.get(s.char) or shared.get(s.char)
         move = (c if s.char in own else s).shift[0] if points and not s.doubtful else 0.0
@@ -1262,6 +1537,12 @@ def own_letters(samples, maps, face, shared, drift):
         x0, x1 = ((min(p[:, 0].min() for p in points), max(p[:, 0].max() for p in points)) if points
                   else (face.box(s.char) or (0, 0, 0, 0))[::2])
         ends.append((s.pen + x0 * scale, s.pen + x1 * scale))
+        if points and s.apart and s.char not in own and s.char.isalnum() and inner[len(off) - 1]:
+            # A letter that stands alone in its columns is drawn inside them. A word's first
+            # and last letters have none of their own on the outer side.
+            left, right = (e + off[-1] for e in ends[-1])
+            if (left < s.lo - 1 or right > s.hi + 1) and right - left <= s.hi - s.lo:
+                off[-1] += (s.lo + s.hi - left - right) / 2
     together = [i for i in range(1, len(samples)) if samples[i - 1].word == samples[i].word]
     for _ in range(3):
         for i in together:
@@ -1269,10 +1550,29 @@ def own_letters(samples, maps, face, shared, drift):
             lap, was = ends[i - 1][1] + off[i - 1] - ends[i][0] - off[i], ends[i - 1][1] - ends[i][0]
             if lap > max(was, 0):
                 off[i - 1 if abs(off[i - 1]) > abs(off[i]) else i] = 0.0
+    off = [x + s.moved for x, s in zip(off, samples)]
+    # A letter wider or narrower than the face's keeps the blank that the face has on both sides
+    # of it, or a word ends beside its ink. What that shifts, the gaps and starts put back.
+    advances, shifts, wider = {}, defaultdict(float), defaultdict(float)
+    for char, contours in own.items():
+        x0, _, x1, _ = face.box(char)
+        mine = np.concatenate([p[:, 0] for p in contours])
+        was = face.font["hmtx"][face.cmap[ord(char)]][0]
+        shifts[char] = float(mine.min()) - x0
+        advances[char] = max(round(was + mine.max() - mine.min() - (x1 - x0)), 1)
+        wider[char] = advances[char] - was
+        own[char] = [p - (shifts[char], 0) for p in contours]
     gaps, starts = defaultdict(list), {}
+    key = [s.char + SMALLER * (s.small < 1) for s in samples]
     for i, s in enumerate(samples):
         if i in together:
-            gaps[samples[i - 1].char, s.char].append((off[i] - off[i - 1]) / k[i])
+            b, unit = samples[i - 1], k[i] / s.small           # the line's font unit, px
+            grown = wider[b.char]
+            if b.small < 1:
+                was = face.font["hmtx"][face.cmap[ord(b.char)]][0]
+                grown = round((was + grown) * b.small) - was
+            gaps[key[i - 1], key[i]].append((off[i] - off[i - 1] + shifts[s.char] * k[i] - shifts[b.char] * k[i - 1])
+                                            / unit - grown)
         else:
-            starts[s.word] = off[i]
-    return own, {pair: float(np.mean(v)) for pair, v in gaps.items() if abs(np.mean(v)) >= 1}, starts
+            starts[s.word] = off[i] + shifts[s.char] * k[i]
+    return (own, {pair: float(np.mean(v)) for pair, v in gaps.items() if abs(np.mean(v)) >= 1}, starts, advances)

@@ -28,6 +28,7 @@ import again  # noqa: E402
 import emit  # noqa: E402
 import evaluate  # noqa: E402
 import ocr  # noqa: E402
+import rules  # noqa: E402
 import segment  # noqa: E402
 import textfit  # noqa: E402
 import typeface  # noqa: E402
@@ -2059,6 +2060,174 @@ def measured(text, box, color=(0, 0, 0)):
     return word
 
 
+class RuleTests(unittest.TestCase):
+    """Lines under and through words."""
+
+    def drawn(self, items, size=20, color=(30, 60, 200), ground=(255, 255, 255)):
+        """(picture, measured words) of `items`: (x, text, kind of line or None)."""
+        from PIL import Image, ImageDraw, ImageFont
+        import io
+        font = ImageFont.truetype(io.BytesIO(typeface.Face(400).ttf), size)
+        picture = Image.new("RGB", (420, 70), ground)
+        pen, words = ImageDraw.Draw(picture), []
+        for x, text, kind in items:
+            pen.text((x, 40), text, font=font, fill=color, anchor="ls")
+            x0, y0, x1, y1 = font.getbbox(text, anchor="ls")
+            if kind:
+                top = {"u": 42, "s": 33}[kind]
+                pen.rectangle((x, top, x + round(font.getlength(text)) - 1, top), fill=color)
+                x0, x1, y1 = 0, round(font.getlength(text)), max(y1, 3 if kind == "u" else y1)
+            words.append(ocr.Word(text, 95, (x + x0, 40 + y0, x + x1, 40 + y1), "test", snapped=True))
+        source = np.asarray(picture)
+        for w in words:
+            ocr.measure(w, source)
+        return source, words
+
+    def test_lines_under_and_through_words_are_found(self):
+        for text, kind in (("terms", "u"), ("Privacy", "u"), ("$50.00", "s"), ("HEAT", None), ("mean", None), ("well-known", None)):
+            for color, ground in (((30, 60, 200), (255, 255, 255)), ((240, 240, 240), (20, 30, 40))):
+                source, [word] = self.drawn([(30, text, kind)], color=color, ground=ground)
+                rule = rules.find(word, source)
+                self.assertEqual(rule and rule.kind, kind, text)
+                if kind:
+                    self.assertEqual((rule.top, rule.bottom, rule.color), (42 if kind == "u" else 33, 43 if kind == "u" else 34, color))
+
+    def test_a_border_under_a_word_is_not_its_line(self):
+        source, [word] = self.drawn([(30, "Total", "u")])
+        source = source.copy()
+        source[42, 10:300] = (30, 60, 200)
+        clean, [kept] = rules.take_off(source, [word], lambda picture: self.fail("nothing to read again"))
+        self.assertIsNone(kept.rule)
+        self.assertTrue((clean == source).all())
+
+    def test_a_struck_word_is_measured_without_its_line(self):
+        plain, [bare] = self.drawn([(30, "$50.00", None)])
+        source, [word] = self.drawn([(30, "$50.00", "s")])
+        clean, [struck] = rules.take_off(source, [word], lambda picture: self.fail("a struck word is not read again"))
+        self.assertEqual(struck.rule.kind, "s")
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(struck.ink, bare.ink)), 1)
+        # Between the letters the line is gone, and their stems go on through it.
+        self.assertLess(np.abs(clean.astype(int) - plain).mean(), 0.35 * np.abs(source.astype(int) - plain).mean())
+
+    def test_underlined_words_are_read_again_and_the_others_kept(self):
+        source, words = self.drawn([(30, "our", None), (80, "terms", "u")])
+        plain, again = self.drawn([(30, "0ur", None), (80, "terms.", None)])
+        clean, got = rules.take_off(source, words, lambda picture: again)
+        self.assertEqual([(w.text, w.rule and w.rule.kind) for w in got], [("our", None), ("terms.", "u")])
+        self.assertTrue((clean[42, 80:120] == 255).all())
+
+    def test_one_line_under_two_words_covers_their_space(self):
+        rule = rules.Rule("u", 42, 43, (0, 0, 0), (10, 90), (255, 255, 255))
+        words = [ocr.Word(w, 95, (x, 25, x + 30, 40), "test", rule=r) for w, x, r in (("a", 10, rule), ("b", 50, rule), ("c", 95, None))]
+        text = emit.Text([("a b c", (0, 0, 0))], 10, 40, 400, 20, ascent=18, box=(10, 25, 125, 40), words=words,
+                         spans=[(15, 30, 0, 150, 1), (55, 30, 0, 150, 1), (110, 30, 0, 150, 1)])
+        self.assertEqual(rules.put_back([text]), 2)
+        html = emit.text_html(text, 0)
+        self.assertIn('text-underline-offset:2px">a </u></span>', html)
+        self.assertIn(">b</u> </span>", html)
+        self.assertIn(">c</span>", html)
+        for w in words[:2]:
+            w.rule = rules.Rule("s", 33, 34, (0, 0, 0), (10, 90), (255, 255, 255))
+        rules.put_back([text])
+        self.assertIn("text-underline-offset:-7px;text-decoration-skip-ink:none", emit.text_html(text, 0))
+        self.assertIn(">a</s> </span>", emit.text_html(text, 0))
+
+    def test_feet_and_bars_of_letters_are_no_lines(self):
+        for text in ("22", "1222", "2.22", "LEE", "ELLE", "BILL", "SELL", "44", "444", "HEAT", "e-e", "ft", "4ft", "#4"):
+            for size in (12, 13, 14, 16, 18, 24, 28):
+                source, [word] = self.drawn([(30, text, None)], size=size)
+                self.assertIsNone(rules.find(word, source), (text, size))
+        # Slabs that touch, and bars of digits in one row, whatever the typeface.
+        for text, rows, columns in (("LEE", (39, 40), (30, 66)), ("44", (33, 34), (30, 52))):
+            source, [word] = self.drawn([(30, text, None)])
+            source = source.copy()
+            source[rows[0]:rows[1], columns[0]:columns[1]] = (30, 60, 200)
+            ocr.measure(word, source)
+            self.assertIsNone(rules.find(word, source), text)
+
+    def test_short_prices_and_a_link_before_a_full_stop_have_their_line(self):
+        for text, kind in (("$5", "u"), ("12", "u"), ("10", "s"), ("$5", "s")):
+            source, [word] = self.drawn([(30, text, kind)])
+            rule = rules.find(word, source)
+            self.assertEqual(rule and rule.kind, kind, text)
+        source, [word] = self.drawn([(30, "here.", "u")])
+        source = source.copy()
+        source[42, word.ink[2] - 5:] = 255                      # the line ends before the full stop
+        rule = rules.find(word, source)
+        self.assertEqual(rule and rule.kind, "u")
+
+    def test_a_word_that_the_second_reading_misses_is_kept(self):
+        source, words = self.drawn([(30, "128", "u"), (90, "our", None)])
+        clean, got = rules.take_off(source, words, lambda picture: [])
+        self.assertEqual(sorted((w.text, w.rule and w.rule.kind) for w in got), [("128", "u"), ("our", None)])
+        self.assertLess(next(w for w in got if w.rule).ink[3], 42)       # and measured without its line
+        # A second reading that joins it with its neighbour would have the neighbour twice.
+        long = ocr.Word("128our", 95, (30, 24, 120, 41), "test", snapped=True)
+        ocr.measure(long, clean)
+        _, got = rules.take_off(source, self.drawn([(30, "128", "u"), (90, "our", None)])[1], lambda picture: [long])
+        self.assertEqual(sorted(w.text for w in got), ["128", "our"])
+
+    def test_the_lower_number_of_a_fraction_is_not_read_again(self):
+        source, [upper, lower] = self.drawn([(30, "128", "u"), (120, "360", None)])
+        source = source.copy()
+        source[44:62, 28:70] = source[25:43, 118:160]
+        lower = ocr.Word("360", 95, tuple(v + d for v, d in zip(lower.ink, (-90, 19, -90, 19))), "test", snapped=True)
+        ocr.measure(lower, source)
+        _, got = rules.take_off(source, [upper, lower], lambda picture: [])
+        self.assertEqual({w.text: w.rule and w.rule.kind for w in got}, {"128": "u", "360": None})
+
+    def test_a_strike_in_another_colour_lies_on_top(self):
+        rule = rules.Rule("s", 33, 35, (230, 0, 0), (10, 90), (255, 255, 255))
+        words = [ocr.Word(w, 95, (x, 25, x + 30, 40), "test", rule=rule) for w, x in (("a", 10), ("b", 50))]
+        text = emit.Text([("a b", (0, 0, 0))], 10, 40, 400, 20, ascent=18, box=(10, 25, 80, 40), words=words,
+                         spans=[(15, 30, 0, 150, 1), (55, 30, 0, 150, 1)])
+        rules.put_back([text])
+        html = emit.text_html(text, 0)
+        self.assertIn('text-decoration:none;position:relative">a<i style="position:absolute;left:0;width:40px;top:11px;height:2px', html)
+        self.assertIn('>b<i style="position:absolute;left:0;width:100%', html)
+        # Between two pixel rows a line of the text's own colour is paler, and stays behind the letters.
+        rule.color = (120, 120, 120)
+        rules.put_back([text])
+        self.assertNotIn("<i ", emit.text_html(text, 0))
+
+    def test_a_strike_may_cover_the_ends_of_a_price_in_part(self):
+        source, [word] = self.drawn([(30, "$98.94", None)])
+        source = source.copy()
+        x0, _, x1, _ = word.ink
+        source[33, x0:x1] = (30, 60, 200)
+        source[33, [x0, x1 - 1]] = (200, 210, 240)
+        rule = rules.find(word, source)
+        self.assertEqual(rule and rule.kind, "s")
+
+    def test_a_hatched_strip_under_a_word_is_no_line(self):
+        source, [word] = self.drawn([(30, "Sale!", None)], size=41)
+        source = source.copy()
+        x0, _, x1, y1 = word.ink
+        for r in range(5):
+            columns = np.arange(x0, x1)
+            source[y1 + 3 + r, columns[(columns + r) % 5 > 0]] = (30, 60, 200)
+        self.assertIsNone(rules.find(word, source))
+
+    def test_a_strip_ends_with_its_word(self):
+        """Its space is part of the word's element, and a line over it makes the next price negative."""
+        from render import Browser
+        browser = Browser((300, 80))
+        try:
+            rule = rules.Rule("s", 33, 35, (230, 0, 0), (10, 60), (255, 255, 255))
+            words = [ocr.Word(w, 95, (x, 25, x + 50, 40), "test", rule=r) for w, x, r in (("$49.90", 10, rule), ("$39.90", 70, None))]
+            text = emit.Text([("$49.90 $39.90", (0, 0, 0))], 10, 40, 400, 16, ascent=16, box=(10, 25, 120, 40), words=words,
+                             spans=[(25, 50, 0, 320, 6), (85, 50, 0, 320, 6)])
+            rules.put_back([text])
+            browser.load(emit.document("#fff", [], [], [text], size=(300, 80)))
+            strip, ink = browser.evaluate("""() => { const s = document.querySelector('s'), r = document.createRange();
+                r.selectNodeContents(s.firstChild); return [s.querySelector('i').getBoundingClientRect().toJSON(), r.getBoundingClientRect().toJSON()]; }""")
+            self.assertAlmostEqual(strip["left"], ink["left"], delta=0.1)
+            self.assertAlmostEqual(strip["right"], ink["right"], delta=0.1)
+            self.assertAlmostEqual(strip["top"], 33, delta=0.1)
+        finally:
+            browser.close()
+
+
 class EvaluateTests(unittest.TestCase):
     def test_ciede2000_matches_published_pairs(self):
         # Sharma, Wu and Dalal (2005) test data, including the hue wrap-around.
@@ -2563,6 +2732,115 @@ class RebuildTests(unittest.TestCase):
         page = emit.font_faces([400], fonts)
         self.assertIn(f'font-family:"{texts[1].family}"', page)
         self.assertIn(f"{texts[1].family},IESans", emit.text_html(texts[1], 0))
+
+    def line(self, letters, page=None):
+        """(nodes, ink) of one line: the design has `letters` (char, size, x), the page even letters of 40 px."""
+        from PIL import Image, ImageDraw, ImageFont
+        import io
+        data = typeface.Face(400).ttf
+        picture, pen, chars = Image.new("L", (400, 90), 0), 30.0, []
+        for char, size, x in letters:
+            ImageDraw.Draw(picture).text((x, self.BASE), char, font=ImageFont.truetype(io.BytesIO(data), size), fill=255, anchor="ls")
+        plain = ImageFont.truetype(io.BytesIO(data), self.SIZE)
+        for char in page or [c for c, _, _ in letters]:
+            chars.append([char, pen, pen + plain.getlength(char)])
+            pen += plain.getlength(char)
+        node = dict(size=self.SIZE, line=[30, 20, self.SIZE], weight=400, color=[0, 0, 0], baseline=self.BASE, chars=chars)
+        return [node], np.asarray(picture)[..., None].repeat(3, axis=2)
+
+    def samples_of(self, nodes, ink):
+        class Browser:
+            def evaluate(self, js): return nodes        # noqa: E704
+        samples = typeface.positions(Browser())
+        maps = {(0.0, 0.0, 0.0): typeface.alpha_map(255 - ink.astype(np.float32), np.full_like(ink, 255, np.float32), (0, 0, 0))}
+        return typeface.settle(samples, maps, {400: typeface.Face(400)})
+
+    def test_letters_are_found_where_the_design_has_them(self):
+        """Uneven gaps put the letters up to 12 px from the page's pens, onto their neighbours."""
+        pens = [c[1] for c in self.line([(c, 40, 0) for c in "sml"])[0][0]["chars"]]
+        at = {c: round(x) + off for c, x, off in zip("sml", pens, (0, 8, 12))}
+        nodes, ink = self.line([(c, 40, x) for c, x in at.items()])
+        for s in self.samples_of(nodes, ink):
+            self.assertAlmostEqual(s.pen, at[s.char], delta=1.5)
+            self.assertTrue(s.apart)
+
+    def test_capitals_after_a_larger_first_letter_are_drawn_smaller(self):
+        big = [("S", 40, 30), ("E", 40, 54), ("N", 40, 78), ("T", 40, 110)]
+        small = [("S", 40, 30), ("E", 30, 54), ("N", 30, 74), ("T", 30, 100)]
+        for letters, share in ((big, 1.0), (small, 0.75)):
+            nodes, ink = self.line(letters)
+            samples = self.samples_of(nodes, ink)
+            self.assertEqual(samples[0].small, 1.0)
+            for s in samples[1:]:
+                self.assertAlmostEqual(s.small, share, delta=0.03)
+        text = emit.Text([("SENT", (0, 0, 0))], 30, 60, 400, 40, ascent=40, box=(30, 20, 130, 60),
+                         words=[ocr.Word("SENT", 95, (30, 20, 130, 60), "test")], spans=[(80, 100, 0, 250, 4)])
+
+        class Browser:
+            def fresh(self): pass                       # noqa: E704
+            def load(self, html): pass                  # noqa: E704
+            def evaluate(self, js): return nodes        # noqa: E704
+        fonts, _ = typeface.rebuild(Browser(), "", 255 - ink, np.full_like(ink, 255), {}, [text])
+        face = typeface.Face(400, fonts[text.family, 400])
+        glyf, name = face.font["glyf"], face.cmap[ord("E")]
+        smaller = {k: v for lookup in face.font["GSUB"].table.LookupList.Lookup for sub in lookup.SubTable
+                   for k, v in getattr(sub, "mapping", {}).items()}
+        self.assertAlmostEqual(glyf[smaller[name]].yMax / glyf[name].yMax, 0.75, delta=0.03)
+        [feature] = [f for f in face.font["GSUB"].table.FeatureList.FeatureRecord if f.FeatureTag == "ccmp"]
+        self.assertTrue(feature.Feature.LookupListIndex)
+
+    def test_a_line_with_one_word_in_even_capitals_has_no_small_ones(self):
+        """"SEN" in small capitals beside "ENT" without."""
+        nodes, ink = self.line([("S", 40, 30), ("E", 30, 54), ("N", 30, 74)])
+        more, beside = self.line([("E", 40, 230), ("N", 40, 254), ("T", 40, 286)])
+        for c in more[0]["chars"]:
+            c[1], c[2] = c[1] + 200, c[2] + 200
+        self.assertEqual({s.small for s in self.samples_of(nodes + more, np.maximum(ink, beside))}, {1.0})
+
+    def test_capitals_after_a_sign_stay_large_as_in_the_font(self):
+        def follow(text):
+            word = [typeface.Sample(c, 400, 20.0, 0.0, 40.0, (0, 0, 0), 0.0, 10.0) for c in text]
+            small = {id(s) for s in typeface.after_first(word)}
+            return "".join(c.lower() if id(s) in small else c for c, s in zip(text, word))
+        for want in ("Seven", "(Online)", "T-Shirts", "O'neil's", "&", "12B", "R&D"):
+            self.assertEqual(follow(want.upper()), want)
+        self.assertEqual(typeface.after_first([typeface.Sample(c, 400, 20.0, 0, 40, (0, 0, 0), 0, 10) for c in "SEe"]), [])
+
+    def test_small_capitals_of_accented_letters_and_of_none(self):
+        """"É" is made of two glyphs, and a line's bold weight can hold only digits."""
+        face = typeface.Face(400)
+        font = typeface.Face(400, typeface.build_font(face, {}, set("AÉ"), {("A", "É" + typeface.SMALLER): 20.0}, small=0.75))
+        glyf, name = font.font["glyf"], font.cmap[ord("É")]
+        smaller = {k: v for lookup in font.font["GSUB"].table.LookupList.Lookup for sub in lookup.SubTable
+                   for k, v in getattr(sub, "mapping", {}).items()}
+        small = glyf[smaller[name]]
+        self.assertAlmostEqual(small.yMax / glyf[name].yMax, 0.75, delta=0.01)
+        self.assertEqual(sorted(typeface.Face(400, typeface.build_font(face, {}, set("12,"), {}, small=0.75)).cmap), sorted(map(ord, "12,")))
+
+    def test_a_first_letter_is_not_centred_in_the_blank_before_it(self):
+        """Only a letter inside its word has columns that end on both sides at its neighbours."""
+        face = typeface.Face(400)
+        x0, _, x1, _ = face.box("1")
+        wide = [np.array([(x0, 0), (x0, 1400), (x1 + 300, 1400), (x1 + 300, 0)], float)]
+        samples = [typeface.Sample(c, 400, 15.0, x, 40.0, (0, 0, 0), lo, hi, apart=True)
+                   for c, x, lo, hi in (("1", 10.0, 6.0, 17.0), ("0", 19.0, 17.0, 32.0))]
+        with mock.patch.object(typeface, "templates", return_value=[]):
+            _, _, starts, _ = typeface.own_letters(samples, {}, face, {"1": wide}, 0.0)
+        self.assertEqual(starts[samples[0].word], 0.0)
+
+    def test_ink_above_a_word_makes_no_small_capitals(self):
+        nodes, ink = self.line([("S", 40, 30), ("E", 40, 54), ("N", 40, 78), ("T", 40, 110)])
+        ink = ink.copy()
+        ink[16:18, 36:44] = 255
+        self.assertEqual({s.small for s in self.samples_of(nodes, ink)}, {1.0})
+
+    def test_thin_letters_side_by_side_get_columns_of_their_own(self):
+        """A blank beside the first "l" must not end both of them."""
+        ink = np.full(40, 0.0, np.float32)
+        ink[[12, 15, 18]], ink[[16, 17]] = 8, 0.6
+        first, _ = typeface.gap(ink, 13.2, 14.6)
+        second, _ = typeface.gap(ink, 15.4, 16.8, first)
+        self.assertGreaterEqual(second, first + 1)
 
     def test_a_line_whose_samples_disagree_keeps_the_shared_letter(self):
         """Two samples that are not one shape average into a letter drawn double."""
