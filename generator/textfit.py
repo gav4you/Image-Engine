@@ -254,10 +254,15 @@ def trusted(word):
     without its digits running into each other, and a picture of the right
     number is better than live text that is hard to read.
     """
+    if word.variant == "voted":         # three recognisers agree on it (again.py)
+        return True
+    # `ocr.marks` lets these through only between two words, at the size and place they have in type.
+    if word.variant == "textreader" and word.text in ocr.MARKS:
+        return True
     if word.variant != "textreader" or word.conf < 95:
         return False
-    # `ocr.signs` lets these through only beside a number.
-    if ocr.SIGN.fullmatch(word.text) and word.text not in ocr.DASHES:
+    # `ocr.signs` lets these through only beside a number or between words.
+    if word.text == "©" or ocr.SIGN.fullmatch(word.text) and word.text not in ocr.DASHES:
         return True
     return len(word.text) >= 2 and word.text[0] not in "+-\u2212"
 
