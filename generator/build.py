@@ -118,6 +118,11 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             raster_boxes = segment.merge_boxes(grown, gap=0, owner=owner)
             roots = segment.drop_inside_rasters(roots, raster_boxes)
         rasters = [emit.Raster(b, Image.fromarray(segment.cut_out(plate, b, roots))) for b in raster_boxes]
+        shown = browser.render(emit.document(bg_css, roots, rasters, [], weights=[400], size=size))
+        extra = segment.touch_ups(plate, shown, roots, glyphs)
+        extra = [emit.Raster(b, Image.fromarray(picture), holder=(c,), paint=segment.as_line(picture))
+                 for b, c, picture in extra]
+        rasters += extra
         timings["rasters"] = time.time() - t0 - sum(timings.values())
 
         browser.load(textfit.font_page())
@@ -168,13 +173,15 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             score=scores, plate_vs_containers_mae=round(boxes_mae, 3),
             words=len(words), dropped_words=[(w.text, round(w.match, 3)) for w in dropped],
             lines=len(texts), containers=count(roots), patches=len(patches),
-            photo_boxes_dropped=dropped_boxes, rasters=len(rasters),
+            photo_boxes_dropped=dropped_boxes, rasters=len(raster_boxes), touch_ups=len(extra),
+            touch_up_lines=sum(r.paint is not None for r in extra),
             text_refine_history=[round(v, 3) for v in history],
             word_nudge_history=[round(v, 3) for v in nudge_history], nudged_words=nudged,
             typeface=lettering,
             weights={str(w): sum(t.weight == w for t in texts) for w in weights},
             html_bytes=len(html.encode()),
-            raster_boxes=[[int(v) for v in r.box] for r in rasters],
+            raster_boxes=[[int(v) for v in b] for b in raster_boxes],
+            touch_up_boxes=[list(r.box) for r in extra if r.paint is None],
             container_tree=tree(roots),
             seconds={k: round(v, 2) for k, v in timings.items()},
         )
@@ -189,7 +196,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             Image.fromarray(np.clip(diff * 3, 0, 255).astype(np.uint8)).save(out / "diff.png")
             (out / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
         log(f"{Path(path).name}: mae {scores['mae']:.3f}, raster {scores['raster_coverage']:.1%}, "
-            f"{len(texts)} lines, {count(roots)} containers, {len(rasters)} rasters, "
+            f"{len(texts)} lines, {count(roots)} containers, {len(raster_boxes)} rasters, {len(extra)} touch-ups, "
             f"{time.time() - t0:.1f}s")
         return html, report
     finally:
