@@ -133,7 +133,8 @@ def one(browser, name, truth, out, reader, again=False):
         # Small images that the generator laid over what it had drawn wrong: how is the page without them?
         added = report.get("touch_up_boxes", [])
         bare = judge(browser, html, truth, added)[0] if added else result
-        result.update(touch_ups=len(added), seen_without=sum(f["seen"] for f in bare["faults"]))
+        result.update(touch_ups=len(added), seen_without=sum(f["seen"] for f in bare["faults"]),
+                      right_without={k: bare[k]["right"] for k in ("words", "boxes", "pictures") if k in bare})
     except Exception:                                        # noqa: BLE001
         (out / "crash.txt").write_text(traceback.format_exc())
         print(f"{name}: CRASHED, see {out / 'crash.txt'}", flush=True)
@@ -167,13 +168,16 @@ def summary(results, title, wanted, reader=None):
     if any(r.get("touch_ups") for r in results):
         out += [f"**Without the {sum(r.get('touch_ups', 0) for r in results)} touch-ups "
                 f"{sum(r.get('seen_without', 0) for r in results)} faults can be seen.** Touch-ups are small images "
-                "that the generator laid over places it had drawn wrong: they hide a mistake and don't mend it.", ""]
+                "that the generator laid over places it had drawn wrong: they hide a mistake and don't mend it. "
+                "Right without them: " + ", ".join(
+                    f"{sum(r.get('right_without', {}).get(g, 0) for r in results)} of {t[g]['all']} {g}"
+                    for g in ("words", "boxes", "pictures") if t[g]["all"]) + ".", ""]
     if crashed:
         out += [f"**{len(crashed)} crashed** and count as all wrong, but add no faults: {', '.join(crashed)}.", ""]
     if lost:
         out += [f"**NOT COMPLETE: {len(lost)} of {len(wanted)} pages have no result**: {', '.join(lost)}.", ""]
     old = [r["name"] for r in results if reader and ((r.get("reader"), r.get("score")) != (reader, version())
-                                                      or not r.get("crashed") and "seen_without" not in r)]
+                                                      or not r.get("crashed") and "right_without" not in r)]
     if old:
         out += [f"**NOT ONE RUN: {len(old)} pages were judged with another reader or another score**: {', '.join(old)}. "
                 "Judge them again with --rescore.", ""]
