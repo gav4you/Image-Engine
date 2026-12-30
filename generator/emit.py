@@ -49,6 +49,7 @@ class Text:
     words: list = field(default_factory=list)
     spans: list = field(default_factory=list)    # per word, see textfit.word_spans
     nudges: list = field(default_factory=list)   # per word (dx, dy, scale), see textfit.nudge_words
+    weights: list = field(default_factory=list)  # per word, where a line mixes them
     em_ascent: float = 0.0        # the font's layout ascent per px of size
 
     @property
@@ -96,6 +97,19 @@ def origin(parent):
 
 def px(v):
     return f"{v:.2f}".rstrip("0").rstrip(".") + "px"
+
+
+NARROW = (1.0, 0.75, 0.65, 0.55)   # widths of the page's faces against IESans
+
+
+def face_weight(weight, narrow, typeface=0):
+    """The font-weight that names a face: 700 is IESans Bold, 702 the same at NARROW[2] of its width.
+
+    712 is the same again with the lettering of the page's second typeface
+    (typeface.tell_apart). CSS allows any whole weight and Chrome takes an
+    exact match first, so such a face needs no family of its own.
+    """
+    return weight + 10 * typeface + narrow
 
 
 def font_faces(weights, fonts=None):
@@ -185,7 +199,7 @@ def word_places(t):
         drawn = t.size * ink / 100 + letter * (n - 1)
         left = centre - drawn / 2
         if right is not None:
-            left = max(left, right + WORD_GAP * t.size)
+            left = max(left, right + WORD_GAP * NARROW[t.weight % 10] * t.size)
         right = left + drawn
         left += drawn * (1 - scale) / 2 + dx
         out.append((left + over * t.size * scale / 100, letter * scale, t.size * scale, dy))
@@ -215,6 +229,8 @@ def words_html(t, style, depth):
             st.append(f"top:{dy}px")
         if abs(letter) >= 0.01:
             st.append(f"letter-spacing:{px(letter)}")
+        if t.weights and t.weights[i] != t.weight:
+            st.append(f"font-weight:{t.weights[i]}")
         if c != base:
             st.append(f"color:{rgb(c)}")
         parts.append(f'<span class="w" style="{";".join(st)}">{escape(w.text)}'
@@ -229,11 +245,15 @@ def children_html(rasters, containers, texts, depth):
     return "".join(out)
 
 
+def used_weights(texts):
+    return sorted({w for t in texts for w in (t.weight, *t.weights)}) or [400]
+
+
 def document(background, roots, rasters, texts, title="Generated page", weights=None, fonts=None,
              size=(1536, 864)):
     """The whole page; `size` is the design's (width, height) in pixels."""
     top_rasters, top_texts = attach(roots, rasters, texts)
-    weights = weights or sorted({t.weight for t in texts}) or [400]
+    weights = weights or used_weights(texts)
     css = f"""{font_faces(weights, fonts)}
 html,body{{margin:0;padding:0}}
 body{{position:relative;width:{size[0]}px;height:{size[1]}px;overflow:hidden;background:{background};

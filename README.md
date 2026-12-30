@@ -14,7 +14,7 @@ The [card optimizer](visual/automatic.md) uses the archived renders and the refe
 
 ## Image-to-website generator
 
-The [generator](generator/README.md) builds a self-contained HTML page straight from a reference image. Surfaces become CSS boxes and text stays live text in embedded fonts. Only photos, avatars and icons are cropped as images. On the four references it scores 3.6–5.1 MAE (mean colour error, 0–255; lower is closer). The hand-made Student v25 and Teacher Go v05 score 19.5 and 26.2. The score hides faults that are plain to see, such as icons turned into words; the generator's README [lists them](generator/README.md#known-failures). Rabbi and Staff are built only as labelled engine test artifacts. The **Image-to-website generator** check uploads the pages as the `generator-results` artifact.
+The [generator](generator/README.md) builds a self-contained HTML page straight from a reference image. Surfaces become CSS boxes and text stays live text in embedded fonts. Only photos, avatars and icons are cropped as images. On the four references it scores 3.5–4.5 MAE (mean colour error, 0–255; lower is closer). The hand-made Student v25 and Teacher Go v05 score 19.5 and 26.2. The score hides faults that are plain to see, such as icons turned into words; the generator's README [lists them](generator/README.md#known-failures). Rabbi and Staff are built only as labelled engine test artifacts. The **Image-to-website generator** check uploads the pages as the `generator-results` artifact.
 
 ## Inspect a run
 

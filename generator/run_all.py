@@ -1,6 +1,6 @@
 """Build every reference design, score the hand-made prototypes, write a summary.
 
-    python generator/run_all.py [--out visual-results/generator] [--reader tesseract]
+    python generator/run_all.py [--out visual-results/generator] [--reader textreader]
 
 Student and Teacher are built as generated role pages. Rabbi and Staff are
 held out: they are built only as engine test artifacts (labelled in the page)
@@ -56,7 +56,7 @@ def row(name, kind, scores, extra=""):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", default=str(ROOT / "visual-results" / "generator"))
-    ap.add_argument("--reader", choices=ocr.READERS, default="tesseract",
+    ap.add_argument("--reader", choices=ocr.READERS, default=ocr.READERS[0],
                     help="text reader for the builds; scoring always reads with Tesseract")
     args = ap.parse_args()
     out = Path(args.out)
