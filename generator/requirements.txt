@@ -1,0 +1,10 @@
+playwright==1.55.0
+Pillow>=12,<14
+numpy>=2.0
+opencv-python-headless>=4.10
+scipy>=1.13
+pytesseract>=0.3.13
+rapidocr==3.10.1
+onnxruntime==1.32.0
+fonttools[woff]>=4.60,<5
+text-reader @ https://github.com/gav4you/text-reader/archive/81056243c4665499ce26c75331fa94f0ce4fcaea.zip

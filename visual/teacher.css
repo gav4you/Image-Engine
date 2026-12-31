@@ -1,0 +1,59 @@
+/* Teacher v05 comparison. The two modes have separate rules. */
+body.teacher:not(.mobile) .teacher-greeting h1 {
+  position: relative;
+  left: -6px;
+  top: -3px;
+}
+.teacher.mobile .teacher-top {
+  grid-template-columns: minmax(0, 1fr);
+  margin-inline: 0;
+}
+.teacher.mobile .teacher-top > .panel p {
+  white-space: normal;
+  line-height: 1.4;
+}
+.teacher.mobile .teacher-quick {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.teacher.mobile .teacher-quick button {
+  min-width: 0;
+  padding-inline: 4px;
+  font-size: clamp(17px, 5vw, 20px);
+}
+.teacher.mobile .teacher-class {
+  grid-template-columns: minmax(0, 32%) minmax(0, 1fr) 32px;
+  gap: 8px;
+}
+.teacher.mobile .teacher-class img {
+  width: 100%;
+  height: auto;
+}
+
+/* Align each icon at the same height. Center the one- and two-line labels. */
+body.teacher:not(.mobile) .teacher-quick button {
+  justify-content: flex-start;
+  padding: 12px 4px 6px;
+  gap: 0;
+}
+body.teacher:not(.mobile) .teacher-quick img {
+  width: 58px;
+  height: 44px;
+  flex-shrink: 0;
+}
+body.teacher:not(.mobile) .teacher-quick b {
+  display: grid;
+  align-content: center;
+  height: 43px;
+  font-size: 19px;
+  font-weight: 900;
+  line-height: 1.12;
+  letter-spacing: -0.5px;
+}
+
+/* Put the return switch below the cards instead of covering their controls. */
+body.mobile .view-switch {
+  position: static;
+  display: block;
+  margin: 0 auto 16px;
+  min-height: 44px;
+}
