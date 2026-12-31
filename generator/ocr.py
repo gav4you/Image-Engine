@@ -53,6 +53,7 @@ class Line:
     words: list
     ink: tuple
     runs: list = field(default_factory=list)   # [(text, color)] split by colour
+    row: tuple = None                          # the ink box of the line that this is a part of
 
     @property
     def text(self):
@@ -314,6 +315,19 @@ def similar(c1, c2, tol=60):
     return max(abs(a - b) for a, b in zip(c1, c2)) <= tol
 
 
+def coloured(words):
+    """A line's text in runs of one colour, as [(text, colour)]."""
+    runs = []
+    for word in words:
+        if runs and similar(runs[-1][1], word.color):
+            text, color, n = runs[-1]
+            mixed = tuple(round((c * n + d) / (n + 1)) for c, d in zip(color, word.color))
+            runs[-1] = (text + " " + word.text, mixed, n + 1)
+        else:
+            runs.append((word.text, word.color, 1))
+    return [(t, c) for t, c, _ in runs]
+
+
 def group_lines(words):
     """Join words that share a baseline band and sit within a word gap."""
     words = sorted(words, key=lambda w: (w.ink[1] + w.ink[3]) / 2)
@@ -341,15 +355,7 @@ def group_lines(words):
         else:
             lines.append(Line([word], word.ink))
     for line in lines:
-        runs = []
-        for word in line.words:
-            if runs and similar(runs[-1][1], word.color):
-                text, color, n = runs[-1]
-                mixed = tuple(round((c * n + d) / (n + 1)) for c, d in zip(color, word.color))
-                runs[-1] = (text + " " + word.text, mixed, n + 1)
-            else:
-                runs.append((word.text, word.color, 1))
-        line.runs = [(t, c) for t, c, _ in runs]
+        line.runs = coloured(line.words)
     lines.sort(key=lambda l: (l.ink[1], l.ink[0]))
     return lines
 

@@ -16,6 +16,8 @@ from PIL import Image
 import ocr
 
 INK = 0.5          # share of the word's contrast from which a pixel belongs to a line
+SOFT = 0.3         # and from which one beside the line belongs to a letter, whose edge is softer in small print;
+SOFT_DIGIT = 0.4   # one digit is so narrow that its blur alone reaches the line's ends
 TRACE = 0.1        # and from which a row beside the line still holds a trace of it
 UNDER = 0.8        # share of an underlined word's width; descenders interrupt the line
 THROUGH = 0.97     # share of a struck word's width
@@ -58,13 +60,20 @@ def feet(word, share, a, b):
     return (above & ~beyond).mean() > FEET * (1 + sum(c in DESCEND for c in word.text))
 
 
+def sticks_out(share, a, b, soft):
+    """Whether a line in rows [a, b) goes on past the word on both sides, as hardly a stroke of its own letters does."""
+    letters = np.flatnonzero((np.delete(share, slice(a, b), axis=0) >= soft).any(axis=0))
+    return len(letters) > 0 and letters[0] > 0 and letters[-1] < share.shape[1] - 1
+
+
 def find(word, source):
     """The line under or through a measured word, or None."""
     if not any(c.isalnum() for c in word.text):
         return None
     x0, y0, x1, y1 = word.ink
     high, wide = y1 - y0, x1 - x0
-    if high < 6 or wide < 0.9 * high:
+    digit = len(word.text) == 1 and word.text.isdigit() and word.text not in BARS
+    if high < 6 or wide < (0.5 if digit else 0.9) * high:
         return None
     ink = np.array(word.color, float) - word.background
     size = float(ink @ ink)
@@ -79,13 +88,17 @@ def find(word, source):
             continue
         # A line through the letters stands apart from the bars of E, H or e, which end with the letter.
         level = ((a + b) / 2) / high
-        rim = len(word.text) > 3                         # its ends may cover their pixels in part; "9+" has none
+        # Its ends may cover their pixels in part. The end of "9+" is a bar of its own.
+        out = not BARS.intersection(word.text[0] + word.text[-1]) and sticks_out(
+            share[:high, x0:x1], a, b, SOFT_DIGIT if digit else SOFT)
+        rim = len(word.text) > 3 or out
         whole = (share[a:b, x0 + rim:x1 - rim] >= INK).mean(axis=1).min() >= THROUGH
-        if 0.25 <= level <= 0.75 and whole and len(word.text) > 1 and max(row[a - 1], row[b]) <= CLEAR:
+        if 0.25 <= level <= 0.75 and whole and max(row[a - 1], row[b]) <= CLEAR and (
+                len(word.text) > 1 or digit and out):
             if all(c in BARS for c in word.text):
                 continue
             kind = "s"
-        elif level > 0.75 and max(row[a - 1], row[b]) <= OPEN and not feet(word, share[:, x0:x1], a, b):
+        elif level > 0.75 and not digit and max(row[a - 1], row[b]) <= OPEN and not feet(word, share[:, x0:x1], a, b):
             kind = "u"
         else:
             continue
@@ -94,7 +107,8 @@ def find(word, source):
         near = max(1, round(0.25 * high))                # a descender keeps the line off on both sides
         for i in np.flatnonzero(share[a - 1, x0:x1] >= INK) if kind == "u" else ():
             between[max(0, i - near):i + near + 1] = False
-        between[[0, -1]] = False                         # the line's ends may cover their pixels in part
+        if not digit:
+            between[[0, -1]] = False                     # the line's ends may cover their pixels in part
         if kind == "u" and word.text[-1] in ".,;:!?)":
             # The full stop after a link has no line.
             last = np.flatnonzero(line[x0:x1])[-1:]

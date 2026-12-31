@@ -33,6 +33,7 @@ import cv2
 import numpy as np
 from fontTools import subset
 from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+from fontTools.pens.basePen import decomposeQuadraticSegment
 from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -52,6 +53,7 @@ MIN_SAMPLES = 1    # samples a character needs before its outline is replaced
 MIN_MASS = 1.0     # and their weight, in 12px-sample units (size/12 squared)
 MIN_OWN = 0.5      # and in a line's own lettering, where nothing else is averaged in
 OWN_DIGIT = 16     # px; text size from which a line has digits of its own
+PLAIN_DIGIT = 0.008    # how much more like a smaller line's digits IESans's must be than the page's
 SMALL = (0.6, 0.93)  # a small capital's height against a capital's
 SMALLEST = 8       # px; how high a first letter must be for that
 SMALLER = "\0"      # after a character: its small capital
@@ -1484,6 +1486,51 @@ def alone(t, samples, maps, face, drift):
     return None
 
 
+def stock_contours(face, char):
+    """The contours of the face's own glyph, its curves in short straight steps."""
+    glyphs = face.font.getGlyphSet()
+    pen = DecomposingRecordingPen(glyphs)
+    glyphs[face.cmap[ord(char)]].draw(pen)
+    out = []
+    for name, points in pen.value:
+        if name == "moveTo":
+            out.append([points[0]])
+        elif name == "lineTo":
+            out[-1].append(points[0])
+        elif name == "qCurveTo":
+            for middle, end in decomposeQuadraticSegment(points):
+                start = np.array(out[-1][-1], float)
+                out[-1] += [tuple((1 - k) ** 2 * start + 2 * k * (1 - k) * np.array(middle) + k * k * np.array(end))
+                            for k in (0.25, 0.5, 0.75, 1.0)]
+    return [np.array(points, float) for points in out]
+
+
+def likeness(contours, t, face):
+    """How well a glyph lies on a template's ink, blurred as the picture is: 1 is the same."""
+    ink, up = np.clip(t.coverage if t.plain is None else t.plain, 0, 1).astype(np.float32), 4
+    drawn = np.zeros((ink.shape[0] * up, ink.shape[1] * up), np.uint8)
+    at = np.array([t.origin[0] - CELL / 2, t.origin[1] + CELL / 2])
+    cv2.fillPoly(drawn, [np.round((p - at) * (1, -1) / CELL * up).astype(np.int32) for p in contours], 255)
+    drawn = cv2.resize(drawn, ink.shape[::-1], interpolation=cv2.INTER_AREA).astype(np.float32) / 255
+    drawn = cv2.GaussianBlur(aligned(drawn, ink, MARGIN // CELL)[0], (0, 0), PIXEL * face.upem / t.size / CELL)
+    return float((drawn * ink).sum()) / max(float(np.sqrt((drawn ** 2).sum() * (ink ** 2).sum())), 1e-6)
+
+
+def plain_digits(found, own, shared, face):
+    """IESans's contours for a small line's digits, where they are more like its ink than the page's digits.
+
+    Small digits aren't traced, and the page's can come from a heading in
+    another typeface: "Only 234 Bottles" had the serif digits of a "234"
+    above it. Both kinds are the right digits, so none can turn into another.
+    """
+    here = [t for t in found if t.char in DIGITS and t.char in shared and t.char not in own]
+    stock = {t.char: stock_contours(face, t.char) for t in here}
+    if here and np.mean([likeness(stock[t.char], t, face) - likeness(shared[t.char], t, face)
+                         for t in here]) > PLAIN_DIGIT:
+        return stock
+    return {}
+
+
 def height(contours):
     ys = np.concatenate([p[:, 1] for p in contours])
     return float(ys.max() - ys.min())
@@ -1525,6 +1572,7 @@ def own_letters(samples, maps, face, shared, drift):
             high[t.char] = np.array([height(contours) / (height(usual) if usual else plain), height(contours) / plain])
     as_a_rule = np.minimum(np.median(list(high.values()), axis=0), 1.0) if len(high) >= 5 else 1.0
     own = {char: contours for char, contours in own.items() if (high[char] >= SHORTER * as_a_rule).any()}
+    own.update(plain_digits(found, own, shared, face))
     k = [s.size / face.upem for s in samples]
     off, ends = [], []
     inner = [0 < i < len(samples) - 1 and samples[i - 1].word == s.word == samples[i + 1].word
