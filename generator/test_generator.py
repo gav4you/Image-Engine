@@ -1381,26 +1381,44 @@ class TextTests(unittest.TestCase):
         self.assertEqual(places(("2,300", big), ("apples", small)), [])                 # as low as its letters
         self.assertEqual(places(("7", (10, 10, 15, 18)), ("8", (20, 10, 25, 16))), [])  # too small to tell
 
-    def test_numbers_in_another_size_are_cut_off_and_read_in_order(self):
-        """A build of a row of numbers with a small change beside each, a raised "2" and a turned word."""
+    @staticmethod
+    def built(picture, words):
+        """([text, px] of every line of the page built from `picture`, in the page's order, report)."""
         from render import Browser
         import build
-        picture, words = self.printed([(20, 30, 24, "2,300"), (90, 30, 14, "+3%"), (220, 30, 24, "3,462"), (290, 30, 14, "-2%"),
-                                       (20, 75, 18, "ADMIN"), (88, 66, 11, "2"), (220, 77, 24, "98"), (258, 77, 13, "of"), (276, 77, 13, "100"),
-                                       (520, 80, 16, "NEW", 80)])
         browser = Browser(picture.size)
         try:
             with tempfile.TemporaryDirectory() as folder, mock.patch.object(ocr, "measured_words", lambda *a, **k: words):
                 picture.save(Path(folder) / "row.png")
                 html, report = build.build(Path(folder) / "row.png", browser=browser, log=lambda line: None, rebuild_fonts=False)
             browser.load(html)
-            shown = browser.evaluate("""() => [...document.querySelectorAll('.t')].map(e => [e.textContent, parseFloat(getComputedStyle(e).fontSize)])""")
+            return browser.evaluate("""() => [...document.querySelectorAll('.t')].map(e => [e.textContent, parseFloat(getComputedStyle(e).fontSize)])"""), report
         finally:
             browser.close()
-        self.assertEqual([text for text, _ in shown], ["2,300", "+3%", "3,462", "-2%", "ADMIN", "2", "98", "of 100"])
-        for (text, size), true in zip(shown, (24, 14, 24, 14, 18, 11, 24, 13)):
+
+    def test_numbers_in_another_size_are_cut_off_and_read_in_order(self):
+        """Rows of numbers with a small change beside each, a raised "2", a large number between words and a turned word."""
+        picture, words = self.printed([(20, 30, 24, "2,300"), (90, 30, 14, "+3%"), (220, 30, 24, "3,462"), (290, 30, 14, "-2%"),
+                                       (20, 75, 18, "ADMIN"), (88, 66, 11, "2"), (220, 77, 24, "98"), (258, 77, 13, "of"), (276, 77, 13, "100"),
+                                       (20, 120, 13, "ONLY"), (61, 120, 26, "12"), (97, 120, 13, "LEFT"),
+                                       (520, 80, 16, "NEW", 80)], size=(560, 140))
+        shown, report = self.built(picture, words)
+        self.assertEqual([text for text, _ in shown], ["2,300", "+3%", "3,462", "-2%", "ADMIN", "2", "98", "of 100", "ONLY", "12", "LEFT"])
+        for (text, size), true in zip(shown, (24, 14, 24, 14, 18, 11, 24, 13, 13, 26, 13)):
             self.assertAlmostEqual(size, true, delta=0.08 * true, msg=text)
         self.assertEqual([text for text, _ in report["dropped_words"]], ["NEW"])
+
+    def test_a_small_number_in_a_pill_is_read_after_its_number(self):
+        from PIL import Image
+        picture, words = self.printed([(20, 40, 24, "2,300"), (92, 38, 14, "+3%"), (20, 95, 24, "3,462"), (92, 93, 14, "-2%")], size=(300, 120))
+        source = np.array(picture)
+        for x0, y0, x1, y1 in ((86, 21, 126, 45), (86, 76, 124, 100)):
+            source[y0:y1, x0:x1] = source[y0:y1, x0:x1] * np.array([190, 235, 200]) // 255
+        for w in words:
+            ocr.measure(w, source)
+        shown, report = self.built(Image.fromarray(source), words)
+        self.assertEqual([text for text, _ in shown], ["2,300", "+3%", "3,462", "-2%"])
+        self.assertEqual(report["containers"], 2)
 
     def test_a_line_of_one_size_is_not_cut(self):
         """A "/" is taller in some typefaces than in others, and a word's box can take in something beside it."""
@@ -1421,7 +1439,7 @@ class TextTests(unittest.TestCase):
 
     def test_a_word_that_runs_up_the_picture_is_turned(self):
         for text, ink, turned in (("NEW", (423, 798, 435, 833), True), ("NEW", (423, 798, 473, 815), False),
-                                  ("111", (10, 10, 24, 30), False), ("IT", (10, 10, 14, 40), False), ("new", (10, 10, 20, 40), False)):
+                                  ("111", (10, 10, 24, 30), False), ("SALE", (10, 10, 31, 47), False), ("IT", (10, 10, 14, 40), False), ("new", (10, 10, 20, 40), False)):
             self.assertEqual(textfit.turned(ocr.Word(text, 99, ink, "t", ink=ink), self.Metrics()), turned, text)
 
     @staticmethod
@@ -2205,6 +2223,16 @@ class RuleTests(unittest.TestCase):
         rules.put_back([text])
         self.assertIn("text-underline-offset:-7px;text-decoration-skip-ink:none", emit.text_html(text, 0))
         self.assertIn(">a</s> </span>", emit.text_html(text, 0))
+
+    def test_a_line_sticks_out_past_the_soft_edges_of_the_letters(self):
+        """In small print the outer strokes of a "22" reach the ends of its bar at a third of the ink."""
+        share = np.zeros((9, 8))
+        share[2:7, 1:7] = 1
+        share[4] = 1
+        self.assertTrue(rules.sticks_out(share, 4, 5, rules.SOFT))
+        share[2, 0] = 0.35
+        self.assertFalse(rules.sticks_out(share, 4, 5, rules.SOFT))
+        self.assertTrue(rules.sticks_out(share, 4, 5, rules.SOFT_DIGIT))
 
     def test_feet_and_bars_of_letters_are_no_lines(self):
         for text in ("22", "1222", "2.22", "LEE", "ELLE", "BILL", "SELL", "44", "444", "HEAT", "e-e", "ft", "4ft", "#4"):

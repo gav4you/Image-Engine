@@ -128,7 +128,8 @@ drawing it in the same headless Chrome that scores the page.
    ring, "AM" in light grey). Capitals that run up the picture, like the
    "NEW" on the rim of a round badge, stay in the picture: drawn as a line of
    text they would stand across it and push the next word away. Turned words
-   of two letters, or with small letters, a "J" or a "Q", are not noticed.
+   of two letters, or with small letters, a "J" or a "Q", are not noticed,
+   nor are many in narrow typefaces or turned by less than about 80 degrees.
 3. **Remove text** (`segment.py`). Verified glyphs are inpainted (Telea),
    leaving the *plate*. A straight line that runs past a word above and below
    it is the side of a box beside it (`sides_beside`): it stays whole, and its
@@ -339,7 +340,9 @@ drawing it in the same headless Chrome that scores the page.
    then read all 48 lines of the built page like the picture's, and the mean
    error fell from 0.80 and 0.75 to 0.52 and 0.48.
 8. **Write the page** (`emit.py`). Every element is absolutely positioned
-   inside its innermost container, so the DOM nests like the design. Text
+   inside its innermost container, so the DOM nests like the design. The
+   parts of a line cut in step 6 stand in the container of the whole line,
+   so a small "+3%" in a pill of its own still follows its number. Text
    paints above images and boxes. Each word is a span at its own offset;
    the spaces stay in the text, so a line still selects and copies as one
    line; where it was cut for another text size, each part is one. An underlined word is a `<u>` and a struck one an `<s>`, with the
@@ -992,7 +995,8 @@ Faults that change what the page says:
   pages with small cents, raised figures, units and changes in %, 96 of
   101 such lines were cut. Of 109 lines of one size whose heights look like
   two, 9 were cut too, with little harm, since their parts stay side by side.
-  Numbers further apart than about three quarters of their height were never
+  An underline has a gap at each cut, and where a heading is cut only its
+  larger part is the `h1`. Numbers further apart than about three quarters of their height were never
   one line, so "2,300" and a "+3%" far to its right can be copied in another
   order than they are seen.
 - **A point between two "1"s in small print can nearly vanish.** Under 16px

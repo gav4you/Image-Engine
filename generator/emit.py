@@ -84,7 +84,8 @@ def attach(roots, rasters, texts):
         r.parent = r.holder[0] if r.holder else inner(sorted(roots, key=lambda c: c.area), r.box)
         (r.parent.rasters if r.parent else top_rasters).append(r)
     for t in texts:
-        t.parent = inner(sorted(roots, key=lambda c: c.area), t.box)
+        # A part of a line stays with its line, also where it has a pill of its own, or it is read apart from it.
+        t.parent = inner(sorted(roots, key=lambda c: c.area), t.row or t.box)
         (t.parent.texts if t.parent else top_texts).append(t)
     return top_rasters, top_texts
 

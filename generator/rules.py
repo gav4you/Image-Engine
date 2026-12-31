@@ -16,7 +16,8 @@ from PIL import Image
 import ocr
 
 INK = 0.5          # share of the word's contrast from which a pixel belongs to a line
-SOFT = 0.4         # and from which one beside the line belongs to a letter, whose edge is softer in small print
+SOFT = 0.3         # and from which one beside the line belongs to a letter, whose edge is softer in small print;
+SOFT_DIGIT = 0.4   # one digit is so narrow that its blur alone reaches the line's ends
 TRACE = 0.1        # and from which a row beside the line still holds a trace of it
 UNDER = 0.8        # share of an underlined word's width; descenders interrupt the line
 THROUGH = 0.97     # share of a struck word's width
@@ -59,9 +60,9 @@ def feet(word, share, a, b):
     return (above & ~beyond).mean() > FEET * (1 + sum(c in DESCEND for c in word.text))
 
 
-def sticks_out(share, a, b):
+def sticks_out(share, a, b, soft):
     """Whether a line in rows [a, b) goes on past the word on both sides, as hardly a stroke of its own letters does."""
-    letters = np.flatnonzero((np.delete(share, slice(a, b), axis=0) >= SOFT).any(axis=0))
+    letters = np.flatnonzero((np.delete(share, slice(a, b), axis=0) >= soft).any(axis=0))
     return len(letters) > 0 and letters[0] > 0 and letters[-1] < share.shape[1] - 1
 
 
@@ -88,7 +89,8 @@ def find(word, source):
         # A line through the letters stands apart from the bars of E, H or e, which end with the letter.
         level = ((a + b) / 2) / high
         # Its ends may cover their pixels in part. The end of "9+" is a bar of its own.
-        out = not BARS.intersection(word.text[0] + word.text[-1]) and sticks_out(share[:high, x0:x1], a, b)
+        out = not BARS.intersection(word.text[0] + word.text[-1]) and sticks_out(
+            share[:high, x0:x1], a, b, SOFT_DIGIT if digit else SOFT)
         rim = len(word.text) > 3 or out
         whole = (share[a:b, x0 + rim:x1 - rim] >= INK).mean(axis=1).min() >= THROUGH
         if 0.25 <= level <= 0.75 and whole and max(row[a - 1], row[b]) <= CLEAR and (
