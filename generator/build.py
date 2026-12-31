@@ -104,6 +104,12 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         covered = segment.cover(emit.walk(roots), plate.shape)
         raster_boxes = segment.raster_regions(plate, boxes_only, busy, band, owner=owner,
                                               covered=covered)
+        whole = segment.photos(plate, roots, raster_boxes)
+        if whole:
+            roots, raster_boxes = segment.make_whole(roots, raster_boxes, whole, wrong(boxes_only))
+            roots, background = segment.under_photo(roots, background, whole, size)
+            bg_css = background.css() if background else "#ffffff"
+            boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400], size=size))
         raster_boxes = segment.reach_edges(raster_boxes, list(emit.walk(roots)), plate.shape,
                                              wrong=wrong(boxes_only))
         before = count(roots)
@@ -133,6 +139,12 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
             boxes_only, raster_boxes = segment.correct_edges(plate, roots, taken, draw)
         rasters = [emit.Raster(b, Image.fromarray(picture))
                    for b, picture in zip(raster_boxes, segment.lift_all(plate, raster_boxes, roots, boxes_only))]
+        opaque = [r.image.mode == "RGB" or np.asarray(r.image)[..., 3].min() == 255 for r in rasters]
+        roots, cards = segment.hold_photos(plate, roots, raster_boxes, whole, glyphs, opaque)
+        for c in cards:                 # what lies on the photo stands in it
+            photo = next(r for r in rasters if r.box == c.box)
+            c.image = photo.data_uri()
+            rasters.remove(photo)
         shown = browser.render(emit.document(bg_css, roots, rasters, [], weights=[400], size=size))
         extra = segment.touch_ups(plate, shown, roots, glyphs)
         extra = [emit.Raster(b, Image.fromarray(picture), holder=(c,), paint=segment.as_line(picture))

@@ -146,8 +146,12 @@ def font_faces(weights, fonts=None):
 def container_html(c, depth):
     ox, oy = origin(c.parent)
     x0, y0, x1, y1 = c.box
-    style = [f"left:{px(x0 - ox)}", f"top:{px(y0 - oy)}",
-             f"width:{px(x1 - x0)}", f"height:{px(y1 - y0)}", f"background:{c.fill.css()}"]
+    behind = c.parent.fill.color if c.clear and c.parent and c.parent.fill.kind == "solid" else None
+    seen_through = behind is not None and max(abs(a - b) for a, b in zip(behind, c.fill.color)) <= 2
+    style = [f"left:{px(x0 - ox)}", f"top:{px(y0 - oy)}", f"width:{px(x1 - x0)}", f"height:{px(y1 - y0)}",
+             f"background:{'none' if seen_through else c.fill.css()}"]
+    if c.image:
+        style[-1] += f" url({c.image}) 0 0/100% 100% no-repeat"
     radius = radius_css(c.radius)
     if radius:
         style.append(f"border-radius:{radius}")

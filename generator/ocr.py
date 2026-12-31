@@ -120,6 +120,27 @@ def ink_distance(crop, bg, light=None):
     return np.where((-brighter if light else brighter) > dist, 0, dist)
 
 
+def box_side(ink, dist):
+    """The columns at the ends of a word that hold the side of a box, not a letter.
+
+    It is an upright line, thin and paler than the letters. It stands apart from
+    them and reaches further than they do, both above and below.
+    """
+    found = np.zeros(ink.shape[1], bool)
+    used = np.flatnonzero(ink.any(axis=0))
+    if not len(used):
+        return found
+    groups = np.split(used, np.flatnonzero(np.diff(used) > 1) + 1)
+    if len(groups) < 3:
+        return found
+    for end, rest in ((groups[0], groups[1:]), (groups[-1], groups[:-1])):
+        rows, letters = (np.flatnonzero(ink[:, c].any(axis=1)) for c in (end, np.concatenate(rest)))
+        if len(end) <= 3 and rows[0] <= letters[0] - 2 and rows[-1] >= letters[-1] + 2 and \
+                len(rows) == rows[-1] - rows[0] + 1 and dist[:, end].max() <= 0.7 * dist[:, np.concatenate(rest)].max():
+            found[end] = True
+    return found
+
+
 def measure(word, source):
     """Glyph mask, tight ink box, ink and background colour from pixels.
 
@@ -142,11 +163,13 @@ def measure(word, source):
     if peak < 30:
         return None
     mask = dist >= max(20, 0.3 * peak)
+    line = box_side(mask, dist)
+    mask[:, line] = False
     ys, xs = np.nonzero(mask)
     strong = dist >= 0.8 * peak
     word.ink = (X0 + int(xs.min()), Y0 + int(ys.min()),
                 X0 + int(xs.max()) + 1, Y0 + int(ys.max()) + 1)
-    if word.snapped:
+    if word.snapped and not line.any():
         word.ink = word.box
     word.color = tuple(int(round(v)) for v in crop[strong].mean(axis=0))
     word.background = tuple(int(round(v)) for v in bg)
@@ -205,6 +228,8 @@ def glyph_pixels(source, box, bg, pad=2, reach=GLYPH_REACH, light=None):
         rest[:, :left.max() + 1] = False
     if len(right):
         rest[:, right.min():] = False
+    y, x = (slice(max(0, a - pad - o), b + pad - o) for a, b, o in ((y0, y1, F0), (x0, x1, E0)))
+    rest[:, x][:, box_side(ink[y, x], dist[y, x])] = False
     return own[labels] | rest, (E0, F0)
 
 
