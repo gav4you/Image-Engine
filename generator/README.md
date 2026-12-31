@@ -677,6 +677,19 @@ other pages boxes, words and pictures stay the same, and the faults that can be
 seen go from 57 to 56, 43 to 44 and 58 to 58 (without touch-ups from 153 to
 153, 81 to 81 and 127 to 126).
 
+Then came 22 boxes still wrong on the practice pages: cards that only their
+shadow shows, circles on a line, cards built from pieces in one colour, and
+photos with content on top. 292 of 300 are right now, against 278 before (293
+without touch-ups, 280 before), built in full on 2026-12-30 at d673347 and
+with this change. No page has fewer words, boxes or pictures right. The faults
+that can be seen go from 48 to 43 on the practice pages, 42 to 41 on the four
+designs and 42 to 42 on the seven other pages (without touch-ups from 145 to
+124, 79 to 82 and 110 to 110). The three more are all on Staff. Images cover
+more of the practice pages, 15.5% against 13.9%, since a photo is now one whole
+picture under its cards. Of the eight boxes left, five are inside a picture.
+The built pages did not show that the first version joined tiles that stand
+a few pixels apart; pages drawn for the purpose did.
+
 Teacher's hero photo stopped at y=306, but its soft lower edge runs under
 the row of tiles to y≈363, and the page colour showed there as a white band.
 Growing the photo lowered Teacher's MAE by 0.457 and the other pages' by
