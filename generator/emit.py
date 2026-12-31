@@ -48,6 +48,7 @@ class Text:
     ascent: float = 0.0           # layout ascent in px for line-height: normal
     tag: str = "p"
     box: tuple = None             # measured ink box in the design
+    row: tuple = None             # and that of the line that this is a part of
     parent: object = None
     words: list = field(default_factory=list)
     spans: list = field(default_factory=list)    # per word, see textfit.word_spans
@@ -83,7 +84,8 @@ def attach(roots, rasters, texts):
         r.parent = r.holder[0] if r.holder else inner(sorted(roots, key=lambda c: c.area), r.box)
         (r.parent.rasters if r.parent else top_rasters).append(r)
     for t in texts:
-        t.parent = inner(sorted(roots, key=lambda c: c.area), t.box)
+        # A part of a line stays with its line, also where it has a pill of its own, or it is read apart from it.
+        t.parent = inner(sorted(roots, key=lambda c: c.area), t.row or t.box)
         (t.parent.texts if t.parent else top_texts).append(t)
     return top_rasters, top_texts
 
@@ -294,7 +296,10 @@ def children_html(rasters, containers, texts, depth):
     out += [container_html(c, depth) for c in sorted(containers, key=lambda c: -c.area)]
     # A touch-up is clear wherever a box lies on top, but it covers that box's shadow.
     out += [raster_html(r, depth) for r in rasters if r.holder]
-    out += [text_html(t, depth) for t in sorted(texts, key=lambda t: (t.box[1], t.box[0]))]
+    def place(t):                 # parts of one line stay together, from left to right
+        left, top = (t.row or t.box)[:2]
+        return top, left, t.box[0]
+    out += [text_html(t, depth) for t in sorted(texts, key=place)]
     return "".join(out)
 
 

@@ -1351,6 +1351,98 @@ class TextTests(unittest.TestCase):
         self.assertAlmostEqual(fit["baseline"], 16 + 0.7 * 20, delta=0.5)
 
     @staticmethod
+    def printed(items, size=(560, 90)):
+        """(picture, measured words) of `items`: (x, baseline, px, text[, degrees]) in IESans."""
+        from PIL import Image, ImageDraw, ImageFont
+        import io
+        picture, words = Image.new("RGB", size, (255, 255, 255)), []
+        for x, y, px, text, *turn in items:
+            font = ImageFont.truetype(io.BytesIO(typeface.Face(600).ttf), px)
+            ink = Image.new("L", size)
+            ImageDraw.Draw(ink).text((x, y), text, font=font, fill=255, anchor="ls")
+            if turn:
+                ink = ink.rotate(turn[0], center=(x, y), resample=Image.BICUBIC)
+            picture.paste((30, 40, 60), mask=ink)
+            words.append(ocr.Word(text, 99, ink.point(lambda v: 255 * (v > 80)).getbbox(), "textreader", snapped=True))
+        source = np.asarray(picture)
+        for w in words:
+            ocr.measure(w, source)
+        return picture, words
+
+    def test_places_where_a_line_may_change_its_size(self):
+        def places(*words):
+            return textfit.cuts([ocr.Word(text, 99, ink, "t", ink=ink) for text, ink in words], self.Metrics())
+        big, small = (10, 10, 60, 28), (70, 16, 100, 28)
+        self.assertEqual(places(("2,300", big), ("+3%", small)), [1])
+        self.assertEqual(places(("98", big), ("of", (70, 18, 80, 28)), ("100", (90, 16, 110, 28))), [1, 2])
+        self.assertEqual(places(("Top", (0, 16, 8, 28)), ("10", big), ("in", (70, 18, 80, 28)), ("2024", (90, 16, 110, 28))), [1, 2, 3])
+        self.assertEqual(places(("2,300", big), ("400", (70, 10, 100, 27))), [])        # one size, a pixel off
+        self.assertEqual(places(("EPIC", big), ("FURY", (70, 16, 100, 28))), [])        # no number
+        self.assertEqual(places(("2,300", big), ("apples", small)), [])                 # as low as its letters
+        self.assertEqual(places(("7", (10, 10, 15, 18)), ("8", (20, 10, 25, 16))), [])  # too small to tell
+
+    @staticmethod
+    def built(picture, words):
+        """([text, px] of every line of the page built from `picture`, in the page's order, report)."""
+        from render import Browser
+        import build
+        browser = Browser(picture.size)
+        try:
+            with tempfile.TemporaryDirectory() as folder, mock.patch.object(ocr, "measured_words", lambda *a, **k: words):
+                picture.save(Path(folder) / "row.png")
+                html, report = build.build(Path(folder) / "row.png", browser=browser, log=lambda line: None, rebuild_fonts=False)
+            browser.load(html)
+            return browser.evaluate("""() => [...document.querySelectorAll('.t')].map(e => [e.textContent, parseFloat(getComputedStyle(e).fontSize)])"""), report
+        finally:
+            browser.close()
+
+    def test_numbers_in_another_size_are_cut_off_and_read_in_order(self):
+        """Rows of numbers with a small change beside each, a raised "2", a large number between words and a turned word."""
+        picture, words = self.printed([(20, 30, 24, "2,300"), (90, 30, 14, "+3%"), (220, 30, 24, "3,462"), (290, 30, 14, "-2%"),
+                                       (20, 75, 18, "ADMIN"), (88, 66, 11, "2"), (220, 77, 24, "98"), (258, 77, 13, "of"), (276, 77, 13, "100"),
+                                       (20, 120, 13, "ONLY"), (61, 120, 26, "12"), (97, 120, 13, "LEFT"),
+                                       (520, 80, 16, "NEW", 80)], size=(560, 140))
+        shown, report = self.built(picture, words)
+        self.assertEqual([text for text, _ in shown], ["2,300", "+3%", "3,462", "-2%", "ADMIN", "2", "98", "of 100", "ONLY", "12", "LEFT"])
+        for (text, size), true in zip(shown, (24, 14, 24, 14, 18, 11, 24, 13, 13, 26, 13)):
+            self.assertAlmostEqual(size, true, delta=0.08 * true, msg=text)
+        self.assertEqual([text for text, _ in report["dropped_words"]], ["NEW"])
+
+    def test_a_small_number_in_a_pill_is_read_after_its_number(self):
+        from PIL import Image
+        picture, words = self.printed([(20, 40, 24, "2,300"), (92, 38, 14, "+3%"), (20, 95, 24, "3,462"), (92, 93, 14, "-2%")], size=(300, 120))
+        source = np.array(picture)
+        for x0, y0, x1, y1 in ((86, 21, 126, 45), (86, 76, 124, 100)):
+            source[y0:y1, x0:x1] = source[y0:y1, x0:x1] * np.array([190, 235, 200]) // 255
+        for w in words:
+            ocr.measure(w, source)
+        shown, report = self.built(Image.fromarray(source), words)
+        self.assertEqual([text for text, _ in shown], ["2,300", "+3%", "3,462", "-2%"])
+        self.assertEqual(report["containers"], 2)
+
+    def test_a_line_of_one_size_is_not_cut(self):
+        """A "/" is taller in some typefaces than in others, and a word's box can take in something beside it."""
+        from render import Browser
+        picture, words = self.printed([(20, 40, 24, "24/7"), (90, 40, 24, "SUPPORT")])
+        x0, y0, x1, y1 = words[0].ink
+        words[0].ink = (x0, y0 - 5, x1, y1 + 3)
+        source = np.asarray(picture)
+        browser = Browser(picture.size)
+        try:
+            browser.load(textfit.font_page())
+            metrics = textfit.Metrics(browser)
+            line = ocr.Line(words, (x0, y0 - 5, words[1].ink[2], y1 + 3), [("24/7 SUPPORT", (30, 40, 60))])
+            self.assertEqual(textfit.cuts(words, metrics), [1])
+            self.assertEqual(textfit.split_sizes(browser, metrics, source, [line], np.full_like(source, 255)), [line])
+        finally:
+            browser.close()
+
+    def test_a_word_that_runs_up_the_picture_is_turned(self):
+        for text, ink, turned in (("NEW", (423, 798, 435, 833), True), ("NEW", (423, 798, 473, 815), False),
+                                  ("111", (10, 10, 24, 30), False), ("SALE", (10, 10, 31, 47), False), ("IT", (10, 10, 14, 40), False), ("new", (10, 10, 20, 40), False)):
+            self.assertEqual(textfit.turned(ocr.Word(text, 99, ink, "t", ink=ink), self.Metrics()), turned, text)
+
+    @staticmethod
     def bars(centres, width, w=200, h=24):
         """Anti-aliased vertical strokes covering [c - width/2, c + width/2)."""
         x = np.arange(w)[None, :] + 0.0
@@ -2132,6 +2224,16 @@ class RuleTests(unittest.TestCase):
         self.assertIn("text-underline-offset:-7px;text-decoration-skip-ink:none", emit.text_html(text, 0))
         self.assertIn(">a</s> </span>", emit.text_html(text, 0))
 
+    def test_a_line_sticks_out_past_the_soft_edges_of_the_letters(self):
+        """In small print the outer strokes of a "22" reach the ends of its bar at a third of the ink."""
+        share = np.zeros((9, 8))
+        share[2:7, 1:7] = 1
+        share[4] = 1
+        self.assertTrue(rules.sticks_out(share, 4, 5, rules.SOFT))
+        share[2, 0] = 0.35
+        self.assertFalse(rules.sticks_out(share, 4, 5, rules.SOFT))
+        self.assertTrue(rules.sticks_out(share, 4, 5, rules.SOFT_DIGIT))
+
     def test_feet_and_bars_of_letters_are_no_lines(self):
         for text in ("22", "1222", "2.22", "LEE", "ELLE", "BILL", "SELL", "44", "444", "HEAT", "e-e", "ft", "4ft", "#4"):
             for size in (12, 13, 14, 16, 18, 24, 28):
@@ -2196,6 +2298,35 @@ class RuleTests(unittest.TestCase):
         x0, _, x1, _ = word.ink
         source[33, x0:x1] = (30, 60, 200)
         source[33, [x0, x1 - 1]] = (200, 210, 240)
+        rule = rules.find(word, source)
+        self.assertEqual(rule and rule.kind, "s")
+
+    def test_one_struck_digit_has_its_line(self):
+        """The line goes on past the digit on both sides; no stroke of its own does."""
+        for size in (13, 16, 20):
+            source, [word] = self.drawn([(30, "7", None)], size=size)
+            self.assertIsNone(rules.find(word, source))
+            source = source.copy()
+            x0, y0, x1, y1 = word.ink
+            row = (y0 + y1) // 2
+            source[row, x0 - 1:x1 + 1] = (30, 60, 200)
+            struck = ocr.Word("7", 95, (x0 - 1, y0, x1 + 1, y1), "test", snapped=True)
+            ocr.measure(struck, source)
+            rule = rules.find(struck, source)
+            self.assertEqual(rule and (rule.kind, rule.top, rule.bottom), ("s", row, row + 1), size)
+        for digit in "0123456789":
+            for size in (11, 13, 16, 20, 28):
+                source, [word] = self.drawn([(30, digit, None)], size=size)
+                self.assertIsNone(rules.find(word, source), (digit, size))
+
+    def test_a_strike_may_cover_the_ends_of_a_short_price_in_part(self):
+        source, [word] = self.drawn([(30, "12", None)])
+        source = source.copy()
+        x0, y0, x1, y1 = word.ink
+        source[33, x0 - 1:x1 + 1] = (30, 60, 200)
+        source[33, [x0 - 1, x1]] = (165, 177, 233)
+        word = ocr.Word("12", 95, (x0 - 1, y0, x1 + 1, y1), "test", snapped=True)
+        ocr.measure(word, source)
         rule = rules.find(word, source)
         self.assertEqual(rule and rule.kind, "s")
 
@@ -2981,6 +3112,16 @@ class RebuildTests(unittest.TestCase):
             text = emit.Text(runs=[(shown, (0, 0, 0))], x=20.0, baseline=40.0, weight=400, size=float(size), ascent=20.0)
             own = typeface.rebuild(browser, "", ink, np.full_like(ink, 255), texts=[text])[1]["own_letters"]
             self.assertEqual(any(c.isdigit() for c in "".join(own.values())), digits, (size, own))
+
+    def test_a_small_line_does_not_borrow_digits_of_another_look(self):
+        face = typeface.Face(400)
+        usual = {c: typeface.stock_contours(face, c) for c in "0123456789"}
+        wide = {c: [(p - p.mean(axis=0)) * (1.5, 1) + p.mean(axis=0) for p in contours] for c, contours in usual.items()}
+        browser, ink = self.line_of_text("Only 234 bottles", "Only 234 bottles", 13)
+        maps = {(0, 0, 0): typeface.alpha_map(np.float32(ink), np.full_like(ink, 255, np.float32), (0, 0, 0))}
+        for shared, plain in ((wide, True), (usual, False)):
+            own = typeface.own_letters(typeface.positions(browser), maps, face, shared, 0.0)[0]
+            self.assertEqual({c for c in own if c.isdigit()}, set("234") if plain else set())
 
 
 def _browser_ready():

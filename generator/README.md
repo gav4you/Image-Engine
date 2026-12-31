@@ -112,7 +112,8 @@ drawing it in the same headless Chrome that scores the page.
    least 80% of the width under a word or 97% through it, is taken off before
    anything else measures the letters. The feet of "22" and "LEE" or the bars
    of "44" can look the same, so letters may not stand on an underline without
-   going on below it, and a word whose every character has a bar has no strike. It must end where its words end: a
+   going on below it, and a word whose every character has a bar has no strike. One digit alone
+   has a strike only where the line goes on past it on both sides. It must end where its words end: a
    border or a chart's line runs on and stays. An underlined word is then
    read once more, without its line; where that finds nothing, the first
    reading stays. A struck word is not, because where the
@@ -124,7 +125,11 @@ drawing it in the same headless Chrome that scores the page.
    the check and stay in the picture. A word of two characters or more that
    text-reader is at least 95% sure of is kept even if the check fails,
    because with that reader the check only cost real words ("Program" in a
-   ring, "AM" in light grey).
+   ring, "AM" in light grey). Capitals that run up the picture, like the
+   "NEW" on the rim of a round badge, stay in the picture: drawn as a line of
+   text they would stand across it and push the next word away. Turned words
+   of two letters, or with small letters, a "J" or a "Q", are not noticed,
+   nor are many in narrow typefaces or turned by less than about 80 degrees.
 3. **Remove text** (`segment.py`). Verified glyphs are inpainted (Telea),
    leaving the *plate*. A straight line that runs past a word above and below
    it is the side of a box beside it (`sides_beside`): it stays whole, and its
@@ -205,7 +210,12 @@ drawing it in the same headless Chrome that scores the page.
 6. **Fit text.** Canvas metrics at 100px give size, letter spacing, word
    spacing, pen position and baseline analytically. Size and baseline are
    character-weighted medians over words, so an icon read as "Q" cannot
-   inflate a line. Each weight is drawn over the text-free plate in the
+   inflate a line. Where a line seems to go on in another text size and one
+   of the two sizes is a number's ("2,300 +3%", "SB ADMIN" with a raised
+   "2"), it is also drawn cut in two or three ("ONLY 12 LEFT"), and a cut
+   stays if it leaves at most 70% of the error. The heights alone don't show it: a "/" is taller in
+   Poppins, and Playfair's digits are lower. The parts are written side by
+   side, so they are read and copied in their order. Each weight is drawn over the text-free plate in the
    line's colours and compared with the design after a 2px Gaussian blur.
    The closest weight wins, and a lighter one within 3% of it is preferred.
    A line may have two weights, as in "**Learn:** Module 3": every word is
@@ -323,14 +333,19 @@ drawing it in the same headless Chrome that scores the page.
    the line's other letters, is not used, since
    small print can lose a faint part ("y" without its tail is a "v"). Lines
    under 16px keep the face's digits, because the flag of a 12px "1" got lost.
+   Where those come from a heading in another typeface, and IESans's own
+   digits lie clearly better on the line's ink, the line has IESans's. So do
+   the digits of a larger line that could not be traced.
    On two drawn pages with text of 10 to 14px in four typefaces, text-reader
    then read all 48 lines of the built page like the picture's, and the mean
    error fell from 0.80 and 0.75 to 0.52 and 0.48.
 8. **Write the page** (`emit.py`). Every element is absolutely positioned
-   inside its innermost container, so the DOM nests like the design. Text
+   inside its innermost container, so the DOM nests like the design. The
+   parts of a line cut in step 6 stand in the container of the whole line,
+   so a small "+3%" in a pill of its own still follows its number. Text
    paints above images and boxes. Each word is a span at its own offset;
    the spaces stay in the text, so a line still selects and copies as one
-   line. An underlined word is a `<u>` and a struck one an `<s>`, with the
+   line; where it was cut for another text size, each part is one. An underlined word is a `<u>` and a struck one an `<s>`, with the
    line at the design's height, thickness and colour. CSS can't place a
    `line-through`, so inside the `<s>` an underline is moved up through the
    word. An underline lies behind the letters, so a strike in a colour of
@@ -836,18 +851,19 @@ text-reader is also slower: 22–36 s a page on two threads, against
 
 ### Pages other than DorShav
 
-Measured 2026-12-30 with `proof/`, which looks at every word of the built
+Measured 2026-12-31 with `proof/`, which looks at every word of the built
 page: it must be live text with the right letters, in its place and drawn
 like the design's. All columns are read with text-reader. "First" is d577861,
 "boxes" adds the boxes from edges, "letters" the letters of each line and the
 touch-ups (08d9b2e), "marks" the marks between words and the second look at
 badges (7aaf626; the boxes of a0297b9 changed no count), "now" the letters
-where the design has them, lines under and through words, and small capitals.
+where the design has them, lines under and through words, small capitals, and
+numbers in another size than their line.
 
 | Pages | First | Boxes | Letters | Marks | Now |
 |---|---|---|---|---|---|
-| 29 practice pages from open-source templates | 95.6% | 96.3% | 1886 of 1951 (96.7%) | 1920 (98.4%) | **1929 (98.9%)** |
-| 7 bourbon-shop pages with serif lettering | 96.2% | 96.4% | 1103 of 1137 (97.0%) | 1102 (96.9%) | **1117 (98.2%)** |
+| 29 practice pages from open-source templates | 95.6% | 96.3% | 1886 of 1951 (96.7%) | 1920 (98.4%) | **1934 (99.1%)** |
+| 7 bourbon-shop pages with serif lettering | 96.2% | 96.4% | 1103 of 1137 (97.0%) | 1102 (96.9%) | **1118 (98.3%)** |
 | 4 dashboard designs | 97.1% | 97.2% | 763 of 783 (97.4%) | 773 (98.7%) | **775 (99.0%)** |
 
 The first two columns come from an earlier version of the score, which counted
@@ -857,21 +873,20 @@ still wrong, by what is wrong with them, before the last step and now:
 | Fault | Practice | Bourbon shops | Dashboards |
 |---|---|---|---|
 | Left in the picture | 4 → 4 | 9 → 9 | 1 → 1 |
-| Drawn badly | 16 → 8 | 16 → 5 | 2 → 1 |
-| Moved | 7 → 6 | 9 → 4 | 2 → 2 |
+| Drawn badly | 16 → 7 | 16 → 5 | 2 → 1 |
+| Moved | 7 → 2 | 9 → 3 | 2 → 2 |
 | Missing | 0 → 0 | 1 → 1 | 0 → 0 |
 | Misread | 2 → 2 | 0 → 1 | 1 → 1 |
 | Another letter's shape | 0 → 0 | 0 → 0 | 3 → 2 |
 | Wrong colour | 2 → 2 | 0 → 0 | 1 → 1 |
 | *An icon read as text* | 1 → 1 | 0 → 0 | 0 → 0 |
-| *On the page but not in the design* | 9 → 9 | 9 → 8 | 1 → 1 |
+| *On the page but not in the design* | 9 → 9 | 9 → 7 | 1 → 1 |
 
 The last two rows are not part of the word counts above them. Faults a person
-can see went from 56 to 48, 58 to 42 and 44 to 42, and the mean error from
-0.570 to 0.549, 1.894 to 1.810 and 2.769 to 2.745.
+can see went from 56 to 43, 58 to 39 and 44 to 42, and the mean error from
+0.570 to 0.547, 1.894 to 1.802 and 2.769 to 2.744.
 
-Four pages lost a word or got one more fault: "-2%" on
-soft-ui-dashboard-dashboard, whose "2" is too large before and now, a damaged
+Three pages lost a word or got one more fault: a damaged
 place of 191 px on clean-blog-about, an "n" in "Participants" on Staff, and
 "FURY" on ef-home, where the small "TM" beside it is now read as part of the
 word by the score.
@@ -964,18 +979,27 @@ Faults that change what the page says:
   kind, and 738 were read right (716 before). A small "8" under a strike can
   come out as "0": "$842.66" was read as "$042.66".
 - **Short words often lose their line, or stay a picture.** In a test of 13
-  numbers in six typefaces at 13 and 18 px, 133 of 156 underlines and 91 of 156
-  strikes came back; the others are mostly "7", "$1" and "12". Many struck ones
-  that don't can't be read either, so they stay a picture with their line. Of
+  numbers in six typefaces at 13 and 18 px, 133 of 156 underlines and 101 of 156
+  strikes came back; the others are mostly "7", "$1" and "12". Of the 55 lost
+  strikes 47 can't be read either, so they stay a picture with their line. Of
   858 old prices on two drawn pages, 814 became live text with their line, 28
   stayed a picture, ten were misread but kept the line, and six were live
   without it: "$656" and five misread ones ("$855" as "55"). One digit alone
-  never gets a line. A word with both lines keeps the strike only, and a line
+  never gets an underline. A word with both lines keeps the strike only, and a line
   under a part of a word goes under all of it or is lost ("$50.00/mo" with the
   price struck).
 - **Small capitals beside a word that is all small** ("New T-Shirts and
   Hats") are not recognised, because "AND" there has no larger letter. The
   line's letters are then traced from both sizes and look wrong.
+- **A number in another size than its line is not always noticed.** On 14
+  pages with small cents, raised figures, units and changes in %, 96 of
+  101 such lines were cut. Of 109 lines of one size whose heights look like
+  two, 9 were cut too, with little harm, since their parts stay side by side.
+  An underline has a gap at each cut, and where a heading is cut only its
+  larger part is the `h1`. Numbers further apart than about three quarters
+  of their height were never
+  one line, so "2,300" and a "+3%" far to its right can be copied in another
+  order than they are seen.
 - **A point between two "1"s in small print can nearly vanish.** Under 16px
   the digits are the page's own, whose "1" has feet, so "71.17" was read
   "7117" in the built page. Its live text is right.
