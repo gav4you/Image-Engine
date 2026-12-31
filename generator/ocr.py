@@ -53,6 +53,7 @@ class Line:
     words: list
     ink: tuple
     runs: list = field(default_factory=list)   # [(text, color)] split by colour
+    row: tuple = None                          # the ink box of the line that this is a part of
 
     @property
     def text(self):

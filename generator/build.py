@@ -81,7 +81,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         words, dropped = textfit.verify_words(browser, metrics, source, words)
         if any(w.rule for w in dropped):
             source = rules.without(design, {id(w.rule): w.rule for w in words if w.rule}.values())
-        lines = textfit.split_sizes(ocr.group_lines(words), metrics)
+        lines = ocr.group_lines(words)
         glyphs = ocr.glyph_mask(words, source.shape)
         timings["verify"] = time.time() - t0 - sum(timings.values())
 
@@ -141,6 +141,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
         timings["rasters"] = time.time() - t0 - sum(timings.values())
 
         browser.load(textfit.font_page())
+        lines = textfit.split_sizes(browser, metrics, source, lines, plate)
         texts = textfit.fit_lines(browser, metrics, source, lines, plate=plate)
         widths, narrow, fitted = {}, [0] * len(texts), {}
         if rebuild_fonts:

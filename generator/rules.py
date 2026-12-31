@@ -16,6 +16,7 @@ from PIL import Image
 import ocr
 
 INK = 0.5          # share of the word's contrast from which a pixel belongs to a line
+SOFT = 0.4         # and from which one beside the line belongs to a letter, whose edge is softer in small print
 TRACE = 0.1        # and from which a row beside the line still holds a trace of it
 UNDER = 0.8        # share of an underlined word's width; descenders interrupt the line
 THROUGH = 0.97     # share of a struck word's width
@@ -60,7 +61,7 @@ def feet(word, share, a, b):
 
 def sticks_out(share, a, b):
     """Whether a line in rows [a, b) goes on past the word on both sides, as hardly a stroke of its own letters does."""
-    letters = np.flatnonzero((np.delete(share, slice(a, b), axis=0) >= INK).any(axis=0))
+    letters = np.flatnonzero((np.delete(share, slice(a, b), axis=0) >= SOFT).any(axis=0))
     return len(letters) > 0 and letters[0] > 0 and letters[-1] < share.shape[1] - 1
 
 

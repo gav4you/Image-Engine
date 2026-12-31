@@ -127,7 +127,8 @@ drawing it in the same headless Chrome that scores the page.
    because with that reader the check only cost real words ("Program" in a
    ring, "AM" in light grey). Capitals that run up the picture, like the
    "NEW" on the rim of a round badge, stay in the picture: drawn as a line of
-   text they would stand across it and push the next word away.
+   text they would stand across it and push the next word away. Turned words
+   of two letters, or with small letters, a "J" or a "Q", are not noticed.
 3. **Remove text** (`segment.py`). Verified glyphs are inpainted (Telea),
    leaving the *plate*. A straight line that runs past a word above and below
    it is the side of a box beside it (`sides_beside`): it stays whole, and its
@@ -208,9 +209,12 @@ drawing it in the same headless Chrome that scores the page.
 6. **Fit text.** Canvas metrics at 100px give size, letter spacing, word
    spacing, pen position and baseline analytically. Size and baseline are
    character-weighted medians over words, so an icon read as "Q" cannot
-   inflate a line. Where a word of capitals or digits goes on in another text
-   size and one of the two holds a digit ("2,300 +3%", "SB ADMIN" with a
-   raised "2"), the line is cut in two first. Each weight is drawn over the text-free plate in the
+   inflate a line. Where a line seems to go on in another text size and one
+   of the two sizes is a number's ("2,300 +3%", "SB ADMIN" with a raised
+   "2"), it is also drawn cut in two or three ("ONLY 12 LEFT"), and a cut
+   stays if it leaves at most 70% of the error. The heights alone don't show it: a "/" is taller in
+   Poppins, and Playfair's digits are lower. The parts are written side by
+   side, so they are read and copied in their order. Each weight is drawn over the text-free plate in the
    line's colours and compared with the design after a 2px Gaussian blur.
    The closest weight wins, and a lighter one within 3% of it is preferred.
    A line may have two weights, as in "**Learn:** Module 3": every word is
@@ -328,8 +332,9 @@ drawing it in the same headless Chrome that scores the page.
    the line's other letters, is not used, since
    small print can lose a faint part ("y" without its tail is a "v"). Lines
    under 16px keep the face's digits, because the flag of a 12px "1" got lost.
-   Where those come from a larger heading in another typeface, and IESans's
-   own digits lie clearly better on the line's ink, the line has IESans's.
+   Where those come from a heading in another typeface, and IESans's own
+   digits lie clearly better on the line's ink, the line has IESans's. So do
+   the digits of a larger line that could not be traced.
    On two drawn pages with text of 10 to 14px in four typefaces, text-reader
    then read all 48 lines of the built page like the picture's, and the mean
    error fell from 0.80 and 0.75 to 0.52 and 0.48.
@@ -337,7 +342,7 @@ drawing it in the same headless Chrome that scores the page.
    inside its innermost container, so the DOM nests like the design. Text
    paints above images and boxes. Each word is a span at its own offset;
    the spaces stay in the text, so a line still selects and copies as one
-   line. An underlined word is a `<u>` and a struck one an `<s>`, with the
+   line; where it was cut for another text size, each part is one. An underlined word is a `<u>` and a struck one an `<s>`, with the
    line at the design's height, thickness and colour. CSS can't place a
    `line-through`, so inside the `<s>` an underline is moved up through the
    word. An underline lies behind the letters, so a strike in a colour of
@@ -983,6 +988,13 @@ Faults that change what the page says:
 - **Small capitals beside a word that is all small** ("New T-Shirts and
   Hats") are not recognised, because "AND" there has no larger letter. The
   line's letters are then traced from both sizes and look wrong.
+- **A number in another size than its line is not always noticed.** On 14
+  pages with small cents, raised figures, units and changes in %, 96 of
+  101 such lines were cut. Of 109 lines of one size whose heights look like
+  two, 9 were cut too, with little harm, since their parts stay side by side.
+  Numbers further apart than about three quarters of their height were never
+  one line, so "2,300" and a "+3%" far to its right can be copied in another
+  order than they are seen.
 - **A point between two "1"s in small print can nearly vanish.** Under 16px
   the digits are the page's own, whose "1" has feet, so "71.17" was read
   "7117" in the built page. Its live text is right.

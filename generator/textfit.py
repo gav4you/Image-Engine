@@ -15,6 +15,7 @@
    lowest local error.
 """
 import base64
+import itertools
 import re
 from dataclasses import replace
 
@@ -267,7 +268,7 @@ def trusted(word):
 
 
 TALL = re.compile(r"[$€£%+−–.,:/#()-]*[A-IK-PR-Z0-9][A-IK-PR-Z0-9$€£%+−–.,:/#()-]*")
-TURNED = 0.35       # share of a word's usual width for its height; very narrow typefaces have 0.4 and more
+TURNED = 0.22       # share of a word's usual width for its height; Six Caps, a very narrow typeface, has 0.25
 
 
 def turned(word, metrics):
@@ -312,34 +313,77 @@ def verify_words(browser, metrics, source, words, strong=0.45, weak=0.15):
 
 ANOTHER_SIZE = 1.25     # times the text size of the word before, and
 ANOTHER_PX = 3.5        # px more or less
+CUT = 0.7               # most error that each cut of a line may leave of what there was without it
 
 
-def split_sizes(lines, metrics):
+def group(line):
+    """What `score` needs of a line."""
+    bg = tuple(np.median([w.background for w in line.words], axis=0))
+    color = max((w.color for w in line.words),
+                key=lambda c: np.abs(np.array(c) - np.array(bg)).max())
+    colours = list({tuple(c) for _, c in line.runs} | {tuple(color)})
+    return line.words, line.ink, bg, color, colours
+
+
+def fit_costs(browser, metrics, source, lines, plate):
+    """How far each line, fitted and drawn in its best weight, is from the design: error times area."""
+    groups = [group(line) for line in lines]
+    errors = np.array([[e for _, e in score(browser, metrics, source, groups, w, plate=plate)[1]] for w in WEIGHTS])
+    return [float(e) * (x1 - x0 + 6) * (y1 - y0 + 6)
+            for e, (x0, y0, x1, y1) in zip(errors.min(axis=0), (line.ink for line in lines))]
+
+
+def cuts(words, metrics):
+    """The places where a line may go on in another text size, each the index of a word.
+
+    Only words of capitals and digits show a size, since most typefaces have
+    those equally high, and one of the two needs a digit: a word that shares
+    its ink with a drawing ("EPIC" beside a sword) looks larger than it is.
+    The size may change at any gap between the two ("98 of 100"), and again on
+    their other sides ("Top 10 in 2024").
+    """
+    out, last = set(), None
+    for i, (w, m) in enumerate(zip(words, metrics.get([(w.text, 400) for w in words]))):
+        if not TALL.fullmatch(w.text):
+            continue
+        size = (w.ink[3] - w.ink[1] + INK_BIAS) / ((m[2] + m[3]) / 100)
+        number = any(c.isdigit() for c in w.text)
+        if last and (number or last[2]) and max(size, last[1]) >= ANOTHER_SIZE * min(size, last[1]) \
+                and abs(size - last[1]) >= ANOTHER_PX:
+            out |= set(range(last[0], i + 2)) & set(range(1, len(words)))
+        last = i, size, number
+    return sorted(out)
+
+
+def part_of(line, words):
+    """Some of a line's words as a line of their own, which remembers where the whole line stands."""
+    boxes = np.array([w.ink for w in words])
+    ink = (*boxes[:, :2].min(axis=0).tolist(), *boxes[:, 2:].max(axis=0).tolist())
+    return replace(line, words=words, ink=ink, runs=ocr.coloured(words), row=line.row or line.ink)
+
+
+def split_sizes(browser, metrics, source, lines, plate):
     """Cuts each line where a number goes on in another text size: "2,300 +3%", "SB ADMIN" with a raised "2".
 
     A line is fitted at one size, and the small "+3%" was drawn at the size of
-    the number before it. Only words of capitals and digits are compared: they
-    are as high in one typeface as in another, while a "J" or a "y" hangs
-    lower in some. One of the two needs a digit, since a word that shares its
-    ink with a drawing ("EPIC" beside a sword) looks larger than it is.
+    the number before it. The words' heights only say where to look, because a
+    "/" or "(" is taller in some typefaces and old-style digits are lower. So
+    the line is drawn whole, with one cut and with two ("ONLY 12 LEFT"), and a
+    cut is kept where it clearly comes closer to the design (`CUT`). A part
+    can be cut again.
     """
-    out = []
-    for line in lines:
-        parts, last = [[]], None
-        for w, m in zip(line.words, metrics.get([(w.text, 400) for w in line.words])):
-            if TALL.fullmatch(w.text):
-                size = (w.ink[3] - w.ink[1] + INK_BIAS) / ((m[2] + m[3]) / 100)
-                number = any(c.isdigit() for c in w.text)
-                if last and (number or last[1]) and max(size, last[0]) >= ANOTHER_SIZE * min(size, last[0]) \
-                        and abs(size - last[0]) >= ANOTHER_PX:
-                    parts.append([])
-                last = size, number
-            parts[-1].append(w)
-        for words in parts:
-            boxes = np.array([w.ink for w in words])
-            ink = (*boxes[:, :2].min(axis=0).tolist(), *boxes[:, 2:].max(axis=0).tolist())
-            out.append(replace(line, words=words, ink=ink, runs=ocr.coloured(words)) if len(parts) > 1 else line)
-    return out
+    def split(line):
+        places = cuts(line.words, metrics)
+        ways = [(), *itertools.combinations(places, 1), *(itertools.combinations(places, 2) if len(places) <= 8 else ())]
+        if len(ways) == 1:
+            return [line]
+        tries = [[part_of(line, line.words[a:b]) for a, b in zip((0, *way), (*way, None))] if way else [line]
+                 for way in ways]
+        costs = iter(fit_costs(browser, metrics, source, [part for parts in tries for part in parts], plate))
+        costs = [sum(next(costs) for _ in parts) / CUT ** (len(parts) - 1) for parts in tries]
+        best = tries[costs.index(min(costs))]
+        return [line] if len(best) == 1 else [piece for part in best for piece in split(part)]
+    return [part for line in lines for part in split(line)]
 
 
 def fit_lines(browser, metrics, source, lines, plate, narrow=None):
@@ -355,13 +399,7 @@ def fit_lines(browser, metrics, source, lines, plate, narrow=None):
     widths its face has (narrow_lines).
     """
     narrow = narrow or [0] * len(lines)
-    groups = []
-    for line in lines:
-        bg = tuple(np.median([w.background for w in line.words], axis=0))
-        color = max((w.color for w in line.words),
-                    key=lambda c: np.abs(np.array(c) - np.array(bg)).max())
-        colours = list({tuple(c) for _, c in line.runs} | {tuple(color)})
-        groups.append((line.words, line.ink, bg, color, colours))
+    groups = [group(line) for line in lines]
     results = {w: score(browser, metrics, source, groups, [face_weight(w, k) for k in narrow], plate=plate)
                for w in WEIGHTS}
     errors = [[results[w][1][i][1] for w in WEIGHTS] for i in range(len(lines))]
@@ -383,7 +421,7 @@ def fit_lines(browser, metrics, source, lines, plate, narrow=None):
         fit = results[best][0][i]
         best = face_weight(best, narrow[i])
         weights = [face_weight(w, narrow[i]) for w in weights] if weights else [best] * len(line.words)
-        texts.append(Text(runs=list(line.runs), x=fit["x"], baseline=fit["baseline"],
+        texts.append(Text(runs=list(line.runs), row=line.row, x=fit["x"], baseline=fit["baseline"],
                           weight=best, size=fit["size"], letter=fit["letter"],
                           word=fit["word"], ascent=fit["ascent"], box=line.ink,
                           words=line.words, em_ascent=fit["em_ascent"], weights=weights,
