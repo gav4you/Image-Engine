@@ -159,11 +159,13 @@ drawing it in the same headless Chrome that scores the page.
    - *Shadows.* A white card on white may have no outline that closes. Towards
      such a box the page gets a little darker with every pixel, and then there
      is a step. Such steps in straight lines on both sides and below are a box
-     (`shadowed`).
+     (`shadowed`). Where its top can't be seen it is taken to be as far above its
+     content as the content is from its side.
 
    Tiles of one colour that stand close together are found with an outline around
    all of them. Where the surface around them shows in a gap at least 2px wide,
-   that outline is no box (`drop_groups`). Other parts are one surface that lines
+   that outline is no box (`drop_groups`), unless only its own corners are round.
+   Other parts are one surface that lines
    divide, such as the head and the body of a card or a sidebar. They get the box
    they make up together (`whole_cards`), and its colour is seen through them.
 
@@ -198,7 +200,8 @@ drawing it in the same headless Chrome that scores the page.
    little empty area. Neighbouring pixels of a photo nearly always differ a
    little, those of a drawn surface don't. So where such pixels fill a rectangle,
    apart from boxes on top of it, the regions in it are one photo (`photos`), as
-   long as the rest of the picture isn't that noisy too. Each
+   long as the rest of the picture isn't that noisy too. A photo that lies across
+   the edge of a box stays in pieces, one for each surface. Each
    side then reaches across the edge band, up to 7px, to the edge it faces:
    the near edge of a box beyond it, the frame, or a side of the box that
    holds it. Boxes beside the region and cards lying on top of it do not
@@ -1086,7 +1089,7 @@ Faults of shape:
   a few pixels high ends in a straight cut.
 - **Cards in a row can get different shadows.** Each card's shadow is fitted
   on its own, and one next to a photo is often judged by less of its rim.
-- **Small round marks are images.** Checkboxes and other shapes
+- **Small round marks are images.** Checkboxes, switches and other shapes
   under about 20px often are not found as boxes, unless they cast a shadow.
 - **A field joined to its button can be missed.** Where a search field and
   its button share one outline, only the button is found.

@@ -106,7 +106,7 @@ def build(path, out_dir=None, title=None, holdout=False, browser=None, log=print
                                               covered=covered)
         whole = segment.photos(plate, roots, raster_boxes)
         if whole:
-            roots, raster_boxes = segment.make_whole(roots, raster_boxes, whole)
+            roots, raster_boxes = segment.make_whole(roots, raster_boxes, whole, wrong(boxes_only))
             roots, background = segment.under_photo(roots, background, whole, size)
             bg_css = background.css() if background else "#ffffff"
             boxes_only = browser.render(emit.document(bg_css, roots, [], [], weights=[400], size=size))

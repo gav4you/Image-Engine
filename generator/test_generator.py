@@ -212,11 +212,11 @@ class BoxTests(unittest.TestCase):
         img[:] = (img * (1 - shade)).round().astype(np.uint8)
         paint_round_rect(img, box, radius, colour)
 
-    def photo(self, h, w, seed=3):
+    def photo(self, h, w, seed=3, grain=3):
         """Neighbouring pixels all differ a little, and the picture has light and dark parts."""
         rng = np.random.default_rng(seed)
         coarse = cv2.resize(rng.integers(40, 200, (6, 9, 3)).astype(np.float32), (w, h), interpolation=cv2.INTER_CUBIC)
-        return np.clip(coarse + rng.integers(-3, 4, (h, w, 3)), 0, 255).astype(np.uint8)
+        return np.clip(coarse + rng.integers(-grain, grain + 1, (h, w, 3)), 0, 255).astype(np.uint8)
 
     def test_a_white_box_on_white_shows_by_its_shadow(self):
         for box, radius in (((200, 150, 700, 400), 12), ((900, 200, 1200, 260), 6), ((900, 500, 932, 516), 8)):
@@ -336,6 +336,130 @@ class BoxTests(unittest.TestCase):
         rest.box = (0, 498, 700, 800)
         self.assertEqual(segment.under_photo([rest], grey, photo, (1000, 800)), ([rest], grey))
 
+    def test_a_photo_across_two_surfaces_stays_in_pieces(self):
+        """As one picture it would lie behind both of them, and could not be seen."""
+        img = canvas((255, 255, 255))
+        img[:400] = (30, 41, 59)
+        img[200:640, 240:1040] = self.photo(440, 800)
+        pieces = [(240, 200, 1040, 400), (240, 400, 1040, 640)]
+        self.assertEqual(self.pieces(img, pieces), [])
+        img[:640] = img[-1]
+        img[200:640, 240:1040] = self.photo(440, 800)
+        self.assertEqual(len(self.pieces(img, [(240, 200, 700, 400)])), 1)     # the page alone is no edge under it
+
+    def test_a_photo_is_round_only_where_all_its_corners_are(self):
+        img = canvas((255, 255, 255))
+        box = (240, 200, 1040, 640)
+        img[200:640, 240:1040] = self.photo(440, 800)
+        mask = np.ones((440, 800), bool)
+        for found, kept in (((4.0, 7.0, 7.0, 262.0), 0.0), ((20.0, 21.0, 20.0, 19.0), 20.0), ((3.0,) * 4, 0.0)):
+            with mock.patch.object(segment, "box_shapes", lambda plate: [(box, mask, found)]):
+                (_, radius), = segment.photos(img, [], [(240, 200, 700, 600)])
+            self.assertAlmostEqual(radius[0], kept)
+            self.assertLess(max(radius), 25)
+
+    def test_a_gap_between_two_photos_parts_them(self):
+        img = canvas((255, 255, 255), size=(300, 604))
+        under = np.zeros((300, 604), bool)
+        img[:] = self.photo(300, 604)
+        self.assertFalse(segment.parted(img, (0, 0, 604, 300), under))
+        img[:, 300:304] = 255
+        self.assertTrue(segment.parted(img, (0, 0, 604, 300), under))
+        self.assertTrue(segment.parted(img.transpose(1, 0, 2), (0, 0, 300, 604), under.T))
+        under[:, 290:314] = True                                               # a card lies there
+        self.assertFalse(segment.parted(img, (0, 0, 604, 300), under))
+
+    def test_a_photo_has_a_clear_edge_on_every_side(self):
+        img, box, under = canvas((255, 255, 255), size=(400, 600)), (100, 100, 500, 300), np.zeros((400, 600), bool)
+        img[100:300, 100:500] = self.photo(200, 400)
+        self.assertTrue(segment.edges_show(img, box, under))
+        self.assertFalse(segment.edges_show(img, (100, 100, 400, 300), under))
+        self.assertFalse(segment.edges_show(img, (100, 140, 500, 300), under))
+        self.assertTrue(segment.edges_show(img[100:], (100, 0, 500, 200), under[100:]))     # the picture's own edge
+
+    def test_a_very_low_picture_has_no_photos(self):
+        for size in ((2, 400), (400, 2), (5, 5)):
+            self.assertEqual(segment.photos(self.photo(*size), [], []), [])
+
+    def test_a_card_on_a_photo_keeps_its_own_pictures(self):
+        card = segment.Container((100, 100, 400, 380), segment.Fill("solid", (255, 255, 255)), traced=True)
+        photo, own, piece = (0, 0, 800, 400), (110, 110, 390, 250), (500, 50, 700, 300)
+        _, boxes = segment.make_whole([card], [own, piece], [(photo, (0.0,) * 4)])
+        self.assertEqual(sorted(boxes), sorted([photo, own]))
+
+    def test_a_picture_that_held_a_photo_keeps_only_what_lies_beside_it(self):
+        photo, wrong = (100, 100, 500, 300), np.zeros((400, 600), bool)
+        wrong[100:300, 100:500] = wrong[320:330, 200:260] = True
+        _, boxes = segment.make_whole([], [(80, 80, 520, 340)], [(photo, (0.0,) * 4)], wrong)
+        self.assertEqual(sorted(boxes), sorted([photo, (200, 320, 260, 330)]))
+
+    def test_what_lies_in_a_small_card_is_not_taken_for_the_card(self):
+        """The card's shadow falls downwards, so its top hardly shows, and the tile in it does."""
+        for ground in ((255, 255, 255), (241, 245, 249)):
+            img = canvas(ground)
+            card, tile = (200, 150, 434, 240), (216, 166, 418, 224)
+            self.cast(img, card, 12, down=10, blur=15, dark=0.1)
+            paint_round_rect(img, card, 12, (255, 255, 255))
+            paint_round_rect(img, tile, 8, (37, 99, 235))
+            found, _ = self.analyze(img)
+            self.assertBox(found, tile, 1)
+            for c in found:
+                self.assertTrue(c.fill.color[2] - c.fill.color[0] < 60 or c.box == tile, (c.box, c.fill.color))
+
+    def test_a_card_on_its_own_colour_begins_above_its_content(self):
+        """Its shadow shows the sides and the bottom. The top can't be seen, but its content is as far from it as from the side."""
+        img = canvas((255, 255, 255))
+        card = (200, 150, 560, 450)
+        self.cast(img, card, 12, down=10, blur=15, dark=0.1)
+        paint_round_rect(img, (212, 162, 548, 230), 6, (190, 205, 235))
+        found, _ = self.analyze(img)
+        self.assertIsNotNone(self.assertBox(found, card).shadow)
+        self.assertBox(found, (212, 162, 548, 230), 1)
+
+    def test_a_round_card_with_lines_in_the_colour_of_the_page_is_one_card(self):
+        img = canvas((229, 231, 235))
+        card = (300, 100, 580, 440)
+        paint_round_rect(img, card, 12, (255, 255, 255))
+        for y in (177, 257, 337):
+            img[y:y + 3, 300:580] = (229, 231, 235)
+        found, _ = self.analyze(img)
+        self.assertBox(found, card)
+        for x in (700, 700 + 143):                          # and two tiles, each with its own corners
+            paint_round_rect(img, (x, 100, x + 140, 300), 12, (255, 255, 255))
+        found, _ = self.analyze(img)
+        self.assertEqual(len(self.near(found, (700, 100, 983, 300), 3)), 0)
+        self.assertBox(found, (700, 100, 840, 300))
+
+    def test_a_shadow_does_not_move_a_side_off_its_step(self):
+        img = canvas((250, 250, 250), size=(200, 400))
+        img[50:104, 60:300] = (225, 225, 225)               # a hard line in the shadow, below the button
+        img[50:100, 60:300] = (25, 118, 210)
+        button = segment.Container((60, 50, 300, 100), segment.Fill("solid", (25, 118, 210)), (4.0,) * 4)
+        found = segment.add_shadowed(img, [button], [((60, 50, 300, 104), 4)])
+        self.assertEqual([c.box for c in found], [(60, 50, 300, 100)])
+        button.box, button.settled = (60, 50, 300, 103), False
+        found = segment.add_shadowed(img, [button], [((60, 50, 300, 100), 4)])
+        self.assertEqual([c.box for c in found], [(60, 50, 300, 100)])
+
+    def test_a_shadow_is_soft(self):
+        row = np.full((4, 40), 250, np.float32)
+        row[:, 20:] = 210
+        self.assertFalse(segment.darkening(row).any())      # a plain step
+        row[:, 14:20] = (249, 248, 246, 244, 242, 240)
+        row[:, 20:] = 255
+        self.assertEqual(set(np.flatnonzero(segment.darkening(row).any(axis=0))), {20})
+
+    def test_strips_join_only_where_no_surface_shows_between_them(self):
+        def gaps(behind, between):
+            img = canvas(behind, size=(400, 600))
+            img[100:204, 100:500] = between
+            img[100:150, 100:500] = img[154:204, 100:500] = (40, 60, 90)
+            strips = [segment.Container((100, y, 500, y + 50), segment.Fill("solid", (40, 60, 90))) for y in (100, 154)]
+            segment.close_gaps(img, strips)
+            return strips[1].box[1] - strips[0].box[3]
+        self.assertEqual(gaps((250, 250, 250), (44, 64, 94)), 0)               # a line in the card itself
+        self.assertEqual(gaps((46, 66, 96), (46, 66, 96)), 4)                  # the page
+
     def held(self, img, containers, boxes, **more):
         roots, cards = segment.hold_photos(img, segment.nest(containers), boxes, [], **more)
         return roots, [c.box for c in cards]
@@ -355,6 +479,37 @@ class BoxTests(unittest.TestCase):
         half = segment.Container((50, 50, 900, 450), solid)
         self.assertEqual(self.held(img, [half, button], [photo])[1], [])                    # it would hide a larger one
         self.assertEqual(self.held(img, [button], [photo, (650, 450, 800, 550)])[1], [])    # and another picture
+
+    def built(self, img, size=(1200, 700)):
+        """The page built from a picture without words, as pixels, and its html."""
+        from PIL import Image
+        from render import Browser
+        import build
+        browser = Browser(size)
+        try:
+            with tempfile.TemporaryDirectory() as folder, mock.patch.object(ocr, "measured_words", lambda *a, **k: []):
+                Image.fromarray(img).save(Path(folder) / "photo.png")
+                html, _ = build.build(Path(folder) / "photo.png", browser=browser, log=lambda line: None, rebuild_fonts=False)
+            return browser.render(html).astype(np.int16), html
+        finally:
+            browser.close()
+
+    def test_a_page_with_a_photo_across_two_bands(self):
+        img = canvas((255, 255, 255), size=(700, 1200))
+        img[:320] = (30, 41, 59)
+        img[160:520, 200:1000] = self.photo(360, 800, grain=6)                 # so that it is found in pieces
+        page, _ = self.built(img)
+        self.assertLess(np.abs(page - img).mean(), 1)
+
+    def test_a_page_with_a_card_with_its_own_photo_on_a_photo(self):
+        img = canvas((255, 255, 255), size=(700, 1200))
+        img[:480] = self.photo(480, 1200)
+        paint_round_rect(img, (100, 80, 420, 400), 12, (255, 255, 255))
+        img[100:260, 120:400] = self.photo(160, 280, 5)
+        paint_round_rect(img, (120, 340, 240, 376), 6, (37, 99, 235))
+        page, html = self.built(img)
+        self.assertLess(np.abs(page - img).mean(), 1)
+        self.assertEqual(html.count("0 0/100% 100% no-repeat"), 1)             # the large photo is one box, with the card in it
 
     def test_the_photo_is_the_background_of_its_box(self):
         c = segment.Container((0, 0, 50, 20), segment.Fill("solid", (1, 2, 3)), image="data:x")
