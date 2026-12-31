@@ -851,18 +851,19 @@ text-reader is also slower: 22–36 s a page on two threads, against
 
 ### Pages other than DorShav
 
-Measured 2026-12-30 with `proof/`, which looks at every word of the built
+Measured 2026-12-31 with `proof/`, which looks at every word of the built
 page: it must be live text with the right letters, in its place and drawn
 like the design's. All columns are read with text-reader. "First" is d577861,
 "boxes" adds the boxes from edges, "letters" the letters of each line and the
 touch-ups (08d9b2e), "marks" the marks between words and the second look at
 badges (7aaf626; the boxes of a0297b9 changed no count), "now" the letters
-where the design has them, lines under and through words, and small capitals.
+where the design has them, lines under and through words, small capitals, and
+numbers in another size than their line.
 
 | Pages | First | Boxes | Letters | Marks | Now |
 |---|---|---|---|---|---|
-| 29 practice pages from open-source templates | 95.6% | 96.3% | 1886 of 1951 (96.7%) | 1920 (98.4%) | **1929 (98.9%)** |
-| 7 bourbon-shop pages with serif lettering | 96.2% | 96.4% | 1103 of 1137 (97.0%) | 1102 (96.9%) | **1117 (98.2%)** |
+| 29 practice pages from open-source templates | 95.6% | 96.3% | 1886 of 1951 (96.7%) | 1920 (98.4%) | **1934 (99.1%)** |
+| 7 bourbon-shop pages with serif lettering | 96.2% | 96.4% | 1103 of 1137 (97.0%) | 1102 (96.9%) | **1118 (98.3%)** |
 | 4 dashboard designs | 97.1% | 97.2% | 763 of 783 (97.4%) | 773 (98.7%) | **775 (99.0%)** |
 
 The first two columns come from an earlier version of the score, which counted
@@ -872,21 +873,20 @@ still wrong, by what is wrong with them, before the last step and now:
 | Fault | Practice | Bourbon shops | Dashboards |
 |---|---|---|---|
 | Left in the picture | 4 → 4 | 9 → 9 | 1 → 1 |
-| Drawn badly | 16 → 8 | 16 → 5 | 2 → 1 |
-| Moved | 7 → 6 | 9 → 4 | 2 → 2 |
+| Drawn badly | 16 → 7 | 16 → 5 | 2 → 1 |
+| Moved | 7 → 2 | 9 → 3 | 2 → 2 |
 | Missing | 0 → 0 | 1 → 1 | 0 → 0 |
 | Misread | 2 → 2 | 0 → 1 | 1 → 1 |
 | Another letter's shape | 0 → 0 | 0 → 0 | 3 → 2 |
 | Wrong colour | 2 → 2 | 0 → 0 | 1 → 1 |
 | *An icon read as text* | 1 → 1 | 0 → 0 | 0 → 0 |
-| *On the page but not in the design* | 9 → 9 | 9 → 8 | 1 → 1 |
+| *On the page but not in the design* | 9 → 9 | 9 → 7 | 1 → 1 |
 
 The last two rows are not part of the word counts above them. Faults a person
-can see went from 56 to 48, 58 to 42 and 44 to 42, and the mean error from
-0.570 to 0.549, 1.894 to 1.810 and 2.769 to 2.745.
+can see went from 56 to 43, 58 to 39 and 44 to 42, and the mean error from
+0.570 to 0.547, 1.894 to 1.802 and 2.769 to 2.744.
 
-Four pages lost a word or got one more fault: "-2%" on
-soft-ui-dashboard-dashboard, whose "2" is too large before and now, a damaged
+Three pages lost a word or got one more fault: a damaged
 place of 191 px on clean-blog-about, an "n" in "Participants" on Staff, and
 "FURY" on ef-home, where the small "TM" beside it is now read as part of the
 word by the score.
@@ -996,7 +996,8 @@ Faults that change what the page says:
   101 such lines were cut. Of 109 lines of one size whose heights look like
   two, 9 were cut too, with little harm, since their parts stay side by side.
   An underline has a gap at each cut, and where a heading is cut only its
-  larger part is the `h1`. Numbers further apart than about three quarters of their height were never
+  larger part is the `h1`. Numbers further apart than about three quarters
+  of their height were never
   one line, so "2,300" and a "+3%" far to its right can be copied in another
   order than they are seen.
 - **A point between two "1"s in small print can nearly vanish.** Under 16px
